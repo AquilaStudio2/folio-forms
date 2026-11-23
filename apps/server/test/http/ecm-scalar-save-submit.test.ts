@@ -3101,14 +3101,44 @@ test("new XLSX round uses Published Template without copying old answers or file
 });
 
 test("current Fill Download projects saved URLs without controls and keeps unsaved ordinary edits, artwork and protection", async () => {
-  const owner = await fixture();
-  const saved = await poll(owner, await send(owner, { folio_proof: file() }));
+  const owner = await fixture({ tableAttachments: true });
+  const saved = await poll(
+    owner,
+    await send(owner, {
+      '["folio_row_proof",2]': file(new Uint8Array([7, 8]), "Row.PDF"),
+      folio_proof: file(),
+    })
+  );
   expect(saved.status).toBe("completed");
   await resume(owner);
   const savedData = await draft(owner);
   const canonical = fixtureValue(snapshots.get(owner.documentKey));
+  const opened = await app.handle(
+    new Request(
+      `http://test.local/api/forms/${owner.form.publicId}/editor-config?responseId=${owner.response.id}&action=draft`,
+      { headers: { Authorization: `Bearer ${owner.bearer}` } }
+    )
+  );
+  expect(opened.status).toBe(200);
+  const {
+    config: {
+      document: { url },
+    },
+  } = z
+    .object({ config: z.object({ document: z.object({ url: z.url() }) }) })
+    .parse(await opened.json());
+  const editable = await app.handle(
+    new Request(url, {
+      headers: { Authorization: createOnlyOfficeAuthorization({ url }) },
+    })
+  );
+  expect(editable.status).toBe(200);
+  const editableBytes = new Uint8Array(await editable.arrayBuffer());
+  const editableWorkbook = readSpreadsheetWorkbook(editableBytes);
+  expect(editableWorkbook.cells.get("C12")?.value ?? "").toBe("");
+  expect(editableWorkbook.hyperlinks).toHaveLength(0);
   const archive = unzipSync(
-    replaceCell(canonical, "B5", "ordinary unsaved capture")
+    replaceCell(editableBytes, "B5", "ordinary unsaved capture")
   );
   const drawingPath = fixtureValue(
     Object.keys(archive).find((path) =>
@@ -3178,9 +3208,18 @@ test("current Fill Download projects saved URLs without controls and keeps unsav
     new Uint8Array(await response.arrayBuffer())
   );
   expect(exported.cells.get("B5")?.value).toBe("ordinary unsaved capture");
-  expect(exported.cells.get("B3")?.value).toBe(
+  expectWorkbookAttachment(
+    exported,
+    "B3",
+    2,
+    1,
     attachmentSchema.parse(savedData.proof).file_link
   );
+  const rows = tableRowsSchema.parse(savedData.rows);
+  const rowProof = fixtureValue(rows[0]?.proof);
+  expect(rowProof.row_index).toBe(2);
+  expectWorkbookAttachment(exported, "C12", 11, 2, rowProof.file_link);
+  expect(exported.cells.get("C10")?.value ?? "").toBe("");
   const sheet = strFromU8(fixtureValue(exported.archive[exported.sheetPath]));
   expect(sheet).not.toContain("oleObject");
   expect(sheet).toContain("sheetProtection");
@@ -5069,7 +5108,7 @@ test.each([
   }
 );
 
-test("saved Draft reopen separates native opening keys without changing canonical bytes or attachments", async () => {
+test("saved Draft reopen keeps its attachment button cell blank without changing canonical bytes or receipts", async () => {
   const f = await fixture();
   const saved = await poll(f, await send(f, { folio_proof: file() }));
   expect(saved.status).toBe("completed");
@@ -5120,11 +5159,25 @@ test("saved Draft reopen separates native opening keys without changing canonica
     await document.arrayBuffer()
   );
   const projectedWorkbook = readSpreadsheetWorkbook(reopenedBytes);
+  expect(projectedWorkbook.cells.get("B3")?.value ?? "").toBe("");
+  expect(
+    projectedWorkbook.hyperlinks.some(
+      ({ range }) => range.firstColumn === 1 && range.firstRow === 2
+    )
+  ).toBe(false);
+  expect(
+    strFromU8(
+      fixtureValue(projectedWorkbook.archive[projectedWorkbook.sheetPath])
+    )
+  ).toContain("oleObject");
   const canonicalWorkbook = readSpreadsheetWorkbook(
     fixtureValue(snapshots.get(f.documentKey))
   );
   expect([...projectedWorkbook.names]).toEqual([...canonicalWorkbook.names]);
   for (const [address, cell] of canonicalWorkbook.cells) {
+    if (address === "B3") {
+      continue;
+    }
     expect(projectedWorkbook.cells.get(address)).toMatchObject({
       formula: cell.formula,
       value: cell.value,
@@ -5142,6 +5195,20 @@ test("saved Draft reopen separates native opening keys without changing canonica
     )
   );
   expect(malformed.status).toBe(400);
+  snapshots.set(f.documentKey, reopenedBytes);
+  const submitted = await poll(f, await send(f, {}, "submit"));
+  expect(submitted.status).toBe("completed");
+  const submission = await prisma.submission.findFirstOrThrow({
+    where: { responseId: f.response.id },
+  });
+  expectWorkbookAttachment(
+    readSpreadsheetWorkbook(await readObject(submission.objectKey)),
+    "B3",
+    2,
+    1,
+    attachmentSchema.parse(canonical.proof).file_link
+  );
+  expect(received.length).toBe(uploads);
 });
 
 test("read-only saved Draft viewers use independent native caches and retain canonical saved bytes", async () => {

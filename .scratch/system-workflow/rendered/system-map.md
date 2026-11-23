@@ -1,5 +1,7 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
+ทบทวนวันที่ 23 พฤศจิกายน 2026 จากฐาน `363e65f`: ตัวแก้ไข Draft ของ User แสดงเฉพาะปุ่มแนบไฟล์ ไม่แสดง URL ใต้ปุ่มหลัง Save Draft หรือเมื่อเปิดใหม่ ไฟล์แนบและลิงก์ที่บันทึกไว้ยังใช้ได้ในกล่องแนบไฟล์และในสำเนาดาวน์โหลด ดู §§06, 08–09 และ 20. ขอบเขต local ใช้ข้อมูลทดสอบ ไม่รวม DCM จริงหรือ Production.
+
 ทบทวน merge วันที่ 20 พฤศจิกายน 2026 จาก `main` ฐาน `666c91e4cc` และ integration `b1d7806cd9`: รักษาการเลือกแก้หรือลบเฉพาะ Submission ร่วมกับ ECM/XLSX safety fences. ดู §§09, 10 และ 20. การตรวจ integration ใช้ PostgreSQL และ object storage แยก พร้อม ECM จำลอง ไม่ทดสอบ provider จริงหรือ Production.
 
 ทบทวน Excel lifecycle วันที่ 20 พฤศจิกายน 2026 บน `fix/xlsx-workbook-consistency` ที่ `fb4fc7daad` เทียบฐาน `ba895614f1`: Admin Apply เก็บ Rules ใน editor; Save/Publish ใช้ checkpoint เดียวเพื่อ commit Rules และ workbook ที่ตรงกันหรือคงฉบับที่บันทึกไว้ทั้งคู่. Draft ที่ binding หายต้องยืนยันการผูกใหม่หรือนำ Rule ออกก่อน Duplicate/Publish. Saved viewer/export ใช้ artifact ของ Draft หรือ Revision ที่เลือก ไม่อ่าน working copy; การทิ้ง Draft ของ User ไม่ลบประวัติที่เคยส่ง. User และ Correction ตรวจ cell/link ตาม physical row และ receipt ก่อน commit; การเปลี่ยน project ภายในไม่ย้ายไฟล์โดยไม่สั่ง Save. ดู §§05, 06, 09, 10 และ [หลักฐานตามตั๋ว](../excel-workbook-consistency-audit/spec.md); runtime ที่ไม่ได้ตรวจและผลจาก DCM จริงแยกออกจากผล sandbox.
@@ -237,6 +239,8 @@ Archive ปิดเริ่ม Response สำหรับผู้ที่�
 
 XLSX เป็นข้อยกเว้นที่ตั้งใจจาก generic seeded Response: ไม่คัดคำตอบ ordinary, `fiscal_year`, `docs_number`, URLs หรือ file references จาก Submission/Correction รอบก่อนเข้ารอบใหม่ แต่ Resume Draft ที่บันทึกแล้วใช้ canonical เดิม หน้า fill ยังคงเรียก start หลัง Submit ตามปกติ ไม่เปลี่ยนเป็น receipt navigation เพื่อให้เพิ่ม Correction ได้ ประวัติเดิมยังอ่านแยกด้วย submission/revision ที่เลือก
 
+Draft ที่เปิดแก้ใน Excel แสดงปุ่มแนบไฟล์บนเซลล์ว่าง ไฟล์ที่บันทึกแล้วอยู่ในกล่องแนบไฟล์ ไม่ต้องส่งไฟล์ซ้ำเพราะเปิดร่างใหม่หรือเพราะเซลล์ว่าง
+
 ก่อนสร้างไฟล์ของรอบใหม่ XLSX ระบบบันทึก cleanup intent สำหรับ object key ที่จะเขียน. ถ้า process หยุดก่อน commit รอบใหม่ bootstrap recovery เก็บเฉพาะ object ที่ไร้เจ้าของ; ถ้า commit แล้ว intent ไม่กระทบ workbook ที่ canonical pointer อ้างอยู่. การเปิดรอบต่อไปล้มเหลวไม่ย้อนผล Submit เดิม.
 
 Prefill ของร่างเดิมเป็น snapshot ตอนเริ่ม Resume ไม่ดึงข้อมูลต้นทางมาเติมซ้ำ Handoff ของ Response ที่ submitted อยู่แล้วพาไป receipt แทนการเปิดรอบใหม่
@@ -279,7 +283,7 @@ Callback มีการตรวจ JWT, canonical document key ใน claim, n
 
 Contract รองรับ scalar fields และหนึ่ง repeating table ในหนึ่ง worksheet ที่แก้ได้ Key ของคอลัมน์ใน metadata ใช้ `tableKey.columnKey` แต่คำตอบเก็บเป็น array ของ object Named ranges ช่วยติดตามตำแหน่งเมื่อแทรกหรือย้ายคอลัมน์ หากระบุตำแหน่งไม่ชัด ระบบหยุดบันทึก
 
-Table ข้ามแถวที่ input ว่างทั้งหมดและไม่มีไฟล์ แต่ `0`, `false` และไฟล์ 0 bytes เป็นข้อมูล แถวที่มีแต่สูตรไม่กลายเป็น record ช่องแนบใช้ column Tag เดิมและ category/required ร่วมทุกแถว ไม่สร้าง Tag หรือ ID รายแถว แถวที่มี input, saved attachment หรือ selected File ต้องคงอยู่และ Submit ตรวจ required columns ทุกชนิด ไม่ใช่เฉพาะ attachment Workbook cells เป็น URL projection เท่านั้น ไม่ถือ URL ที่พิมพ์เองเป็น ownership
+Table ข้ามแถวที่ input ว่างทั้งหมดและไม่มีไฟล์ แต่ `0`, `false` และไฟล์ 0 bytes เป็นข้อมูล แถวที่มีแต่สูตรไม่กลายเป็น record ช่องแนบใช้ column Tag เดิมและ category/required ร่วมทุกแถว ไม่สร้าง Tag หรือ ID รายแถว แถวที่มี input, saved attachment หรือ selected File ต้องคงอยู่และ Submit ตรวจ required columns ทุกชนิด ไม่ใช่เฉพาะ attachment เซลล์แนบไฟล์ใน Draft ที่เปิดแก้เป็นช่องว่าง ส่วน URL ในเอกสารที่บันทึกหรือส่งออกเป็น projection ไม่ถือ URL ที่พิมพ์เองเป็น ownership
 
 PDMS Ongoing ถูกเรียกที่ `/api/pages/projects/names-and-doc-numbers` ฝั่ง server เลือกเฉพาะชื่อไม่ว่างและรวมชื่อซ้ำเป็นตัวเลือกเดียว คำตอบเก็บชื่อที่เลือก ไม่ได้เก็บ project ID สำหรับไปอ้างความเป็นโครงการเดียวกัน
 
@@ -385,6 +389,8 @@ Cold initialization และ trusted rebuild ไม่ถือ hidden/zero-are
 
 Editable `/onlyoffice/document/:key` เสริม protection ของ old initialized Draft/Correction โดยอ่าน document kind จาก owning Form และ trusted Published contract ไม่ตรวจจากนามสกุล object key เพราะ canonical native keys อาจจบด้วย path segment `/xlsx` Projection ไม่เขียน canonical object/answers/receipts/references/revision; คง Prefill policy เดิมของแต่ละ workspace Native opening HMAC มี protection-generation namespace ให้ config ที่เปิดใหม่ไม่ใช้ pre-guard cached workbook ส่วน frame ที่เปิดอยู่ไม่ hot-upgrade และ unsafe capture ต้องหยุดก่อน ECM writes โดยไม่สั่ง reload/discard การ authoring Template Draft และ read-only/export ไม่ถูกข้อจำกัดนี้ขยาย scope
 
+การส่ง workbook เข้า editor ของ User ล้างค่าและ hyperlink เฉพาะเซลล์แนบไฟล์ที่กำหนดจาก trusted Published contract ในสำเนาเปิดแก้ ยังเก็บปุ่มและ protection ไว้ Server ยอมรับภาพฉายที่ว่างทั้งหมดโดยตรวจสูตร ลิงก์ และตำแหน่งเดิม หรือภาพฉายเดิมที่ตรงกับ canonical workbook สำหรับ session เก่า เซลล์ว่างไม่ใช่คำสั่งลบไฟล์ ส่วน Correction และ ordinary URLs ไม่เปลี่ยน
+
 `EcmAttachmentCleanup` บันทึก initiating operation/version/Response และสถานะก่อน dispatch ใน transaction ของ snapshot ใหม่ ไม่มี cascading relation กับ Response Initial cleanup อ่านเฉพาะ pending intents ของ explicit operation นั้น ไม่ sweep งานค้างทั้ง Response และไม่ resend failed/unknown DELETE รุ่นเก่าหลัง Save รอบถัดไป `bridge.uploadPoc.cleanupWarning` เป็น safe string หรือ null จาก durable pending/started/unknown records จึงเห็นหลัง reopen และคงอยู่แม้ Save ถัดไปสำเร็จ ข้อมูลใหม่ยังอ่าน/ส่งออกได้ ส่วน canceled-batch cleanup ไม่ครบคง independent mutation hold เดิม ไม่มี queue, daemon หรือสมมติฐานว่า HTTP error/not-found พิสูจน์ผลลบแล้ว
 
 ก่อน upload แต่ละไฟล์ durable admission เปลี่ยนได้เพียง `prepared` ที่ยังไม่มี `sentAt` ภายใต้ batch lock เดียวกับ cancel/commit เท่านั้น การ cancel หรือ Operation failure fence batch ก่อนให้ sender เก่าเริ่มไฟล์ถัดไป และเปลี่ยน intents ที่ยังไม่ส่งเป็น canceled ส่วน started ไม่ถือว่าไม่มีไฟล์ การได้รับ validated receipt ผูกกับ original intent พร้อม `requestSettledAt` ใน transaction เดียว แม้ batch ถูก cancel ไปแล้วก็เก็บไว้เป็น cleanup pending ไม่ revive canonical commit การ restart ไม่ reset started/deleting ให้เป็นงานที่ส่งซ้ำได้
@@ -443,7 +449,7 @@ Read-only Results/Draft/receipt/history และ saved XLSX/PDF ใช้ URL �
 
 Results/Draft viewer ของ XLSX เซ็นสิทธิ์อ่าน object ที่ commit แล้วพร้อมบริบทของ Published Template. `/onlyoffice/document` ส่งฉบับที่ตรึงไว้หรือแจ้งว่าไม่พบ; ไม่อ่านไฟล์ staged ของ Operation หรือแทนด้วย canonical pointer ล่าสุด. Builder, editable workspace และ live download ใช้ resolver ของงานเดิม.
 
-Excel Fill Download ยังคง capture workbook ปัจจุบัน รวม ordinary unsaved edits/active cell ก่อน Enter แล้วจึง derive URL-only copy ไม่เปลี่ยนเป็น saved-only Pending attachments ต้อง explicit Save/Submit ก่อน export; export ไม่ upload และไม่สร้าง filename/blob/fake URL Credentials/file-token metadata ไม่อยู่ใน workbook/export ทุก part ลิงก์ ECM ยังคง public/nonexpiring: ผู้ได้ URL อาจเปิดโดยไม่ login Folio และ Folio permissions ไม่ทำให้ origin เป็น private
+Excel Fill Download ยังคง capture workbook ปัจจุบัน รวม ordinary unsaved edits/active cell ก่อน Enter ไม่เปลี่ยนเป็น saved-only จากนั้นเติมลิงก์ไฟล์ที่บันทึกแล้วจาก canonical Draft ที่ตรงกับ document key และตำแหน่ง scalar/physical row ลงในสำเนาก่อนเอาปุ่มแนบออก การดาวน์โหลด XLSX และ PDF ใช้ภาพฉายเดียวกัน Pending attachments ต้อง explicit Save/Submit ก่อน export; export ไม่ upload และไม่สร้าง filename/blob/fake URL Credentials/file-token metadata ไม่ถูกเขียนลง workbook/export ลิงก์ ECM ยังคง public/nonexpiring: ผู้ได้ URL อาจเปิดโดยไม่ login Folio และ Folio permissions ไม่ทำให้ origin เป็น private
 
 ADR 0003 ยังรักษาคำตอบ project-name ไม่ใช่ project identity จึงไม่อนุมาน docs_number จากชื่อ ส่วน ADR 0004 ยังคงกรอง current Response จาก scalar tags/latest Correction; การอ่าน/export historical revision ไม่เปลี่ยนตัวกรองให้ใช้ฉบับเก่า การทบทวนนี้ไม่เปลี่ยนข้อสรุปของ ADR ทั้งสอง
 
@@ -697,7 +703,7 @@ Correction ไม่มี `status` ของตนเองใน Prisma schema
 
 หาก captured Draft attachment Save สำเร็จพร้อมงาน local ที่เกิดภายหลัง การคง native frame เดิมต้องใช้ signed continuation ของ Operation ที่ตรง canonical key ปัจจุบันและ native opening/actor/session/lease เดิม ไม่ใช้ key ที่ client ส่งมาโดยลำพัง Native frame ปกติอาจ remount ได้เมื่อไม่มีงานใหม่ แต่ internal geometry-changing transition ไม่ใช้ continuation นี้ข้าม row mapping
 
-ก่อนคืนการแก้ไขให้ retained Draft ต้องคืน canonical attachment projections ล่าสุดจาก authenticated editor-config ลงเฉพาะ scalar/physical `row_index` ที่ตรวจตำแหน่งแล้ว โดยไม่เปลี่ยน ordinary answers/history หรือปลด worksheet/cell protection Host รอ acknowledgement จาก pinned native frame ที่ตรง Operation/key ภายใน command deadline เดิม หากดึงหรือตรวจ continuation config ไม่สำเร็จ คืน projection ไม่สำเร็จ หรือ reply มาช้า ให้คงงานที่เลือกภายหลังและ known-commit blocked state ไม่เปลี่ยนผลที่บันทึกแล้วเป็น provider unknown และไม่เปิด Save รอบใหม่
+ก่อนคืนการแก้ไขให้ retained Draft ต้องตรวจ authenticated saved attachment data กับปุ่ม scalar/physical `row_index` ที่ยืนยันแล้วและคงเซลล์ใต้ปุ่มให้ว่าง โดยไม่เปลี่ยน ordinary answers/history หรือปลด worksheet/cell protection กล่องแนบไฟล์ยังใช้ข้อมูล canonical ล่าสุด Host รอ acknowledgement จาก pinned native frame ที่ตรง Operation/key ภายใน command deadline เดิม หากดึงหรือตรวจ continuation config ไม่สำเร็จ ล้าง URL เดิมไม่สำเร็จ หรือ reply มาช้า ให้คงงานที่เลือกภายหลังและ known-commit blocked state ไม่เปลี่ยนผลที่บันทึกแล้วเป็น provider unknown และไม่เปิด Save รอบใหม่
 
 XLSX Correction เปิดปุ่ม PoC ที่ตรวจ binding/mapping แล้วด้วย activation เดิม รวมช่องแนบไฟล์รายแถว การตรวจผลค้างตอนเริ่ม editor ใช้ `save-correction` ของ workspace นี้ ไม่ใช้ `save-draft` ของ User
 

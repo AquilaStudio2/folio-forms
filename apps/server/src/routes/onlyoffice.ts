@@ -49,6 +49,11 @@ import {
   attachmentCategoryPopupIndexResponse,
   attachmentCategoryPopupScriptResponse,
 } from "../plugin-assets";
+import {
+  hasSpreadsheetAttachments,
+  spreadsheetAttachmentSlots,
+} from "../responses/attachment-data";
+import { rewriteSpreadsheetAttachmentLinks } from "../responses/attachment-projection";
 import { nativePdfDocument } from "../responses/native-document";
 import { responseSpreadsheetExport } from "../responses/spreadsheet-document";
 import {
@@ -145,15 +150,28 @@ export function registerOnlyOfficeRoutes(
       });
       if (response?.form.documentKind === "xlsx") {
         const bytes = await readObject(objectKey);
+        const workbook = readSpreadsheetWorkbook(bytes);
         const contract = await spreadsheetContractForTemplate(
           response.publishedTemplateId,
-          readSpreadsheetWorkbook(bytes)
+          workbook
         );
+        const editableBytes =
+          !workspace && hasSpreadsheetAttachments(contract)
+            ? rewriteSpreadsheetAttachmentLinks(
+                bytes,
+                workbook,
+                new Map(
+                  [...spreadsheetAttachmentSlots(contract)].map(
+                    ({ address }) => [address, ""]
+                  )
+                )
+              )
+            : bytes;
         const lockedFields = (response.prefillSnapshot?.lockedFields ??
           {}) as Record<string, unknown>;
         return new Response(
           protectSpreadsheet(
-            bytes,
+            editableBytes,
             contract,
             new Set(
               workspace

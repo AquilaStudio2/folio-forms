@@ -377,7 +377,26 @@ export const prepareSpreadsheetOperation = async (
       ? []
       : Object.keys(lockedRecord).filter((key) => lockedRecord[key] === true)
   );
-  validateSpreadsheetEdits(previous, current, contract, locked);
+  let hiddenAttachmentCells: Set<string> | undefined;
+  if (!correction && hasSpreadsheetAttachments(contract)) {
+    const slots = [...spreadsheetAttachmentSlots(contract)];
+    if (
+      slots.every(
+        ({ address }) => (current.cells.get(address)?.value ?? "") === ""
+      )
+    ) {
+      // Blank is a presentation of the saved receipts, not an attachment removal.
+      validateAttachmentProjection(current, contract, new Map());
+      hiddenAttachmentCells = new Set(slots.map(({ address }) => address));
+    }
+  }
+  validateSpreadsheetEdits(
+    previous,
+    current,
+    contract,
+    locked,
+    hiddenAttachmentCells
+  );
   const pictures = readSpreadsheetPictures(current, contract, {
     includePlaceholders: true,
   });

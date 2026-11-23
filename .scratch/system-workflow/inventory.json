@@ -1,8 +1,8 @@
 {
-  "commit": "5bb2cb06cd6b70d5504a65c5447079ea6ad83810",
-  "branch": "",
-  "source_fingerprint": "c81b15da836c7e9dd5a2680c6575da2f5e295e037d4da3cbfc960d3053ca8315",
-  "source_files": 316,
+  "commit": "363e65f638f4e6fa8fc5191d373c68a91daa9963",
+  "branch": "main",
+  "source_fingerprint": "de5cffbdc3fa2cdd5e9c931e0673a68709eb21d191ec7bd83bf00035b0aa3be7",
+  "source_files": 317,
   "pages": [
     {
       "route": "__root",
@@ -363,109 +363,109 @@
       "method": "GET",
       "path": "/onlyoffice/document/:key",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 72
+      "line": 77
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/config.json",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 182
+      "line": 200
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/pdms-project/config.json",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 222
+      "line": 240
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/pdms-project/index.html",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 250
+      "line": 268
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/pdms-project/popup.js",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 251
+      "line": 269
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/attachment-category/config.json",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 252
+      "line": 270
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/attachment-category/index.html",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 284
+      "line": 302
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/attachment-category/popup.js",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 288
+      "line": 306
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/upload-poc/config.json",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 292
+      "line": 310
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/upload-poc/index.html",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 321
+      "line": 339
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/upload-poc/picker.js",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 322
+      "line": 340
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 323
+      "line": 341
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 324
+      "line": 342
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/index.html",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 325
+      "line": 343
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/plugin.js",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 326
+      "line": 344
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/resources/light/settings.svg",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 327
+      "line": 345
     },
     {
       "method": "GET",
       "path": "/onlyoffice-plugin/resources/dark/settings.svg",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 330
+      "line": 348
     },
     {
       "method": "POST",
       "path": "/onlyoffice/callback",
       "file": "apps/server/src/routes/onlyoffice.ts",
-      "line": 333
+      "line": 351
     },
     {
       "method": "GET",
@@ -591,25 +591,25 @@
       "method": "GET",
       "path": "/api/responses/:id/draft/viewer-config",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 379
+      "line": 382
     },
     {
       "method": "GET",
       "path": "/api/responses/:id/draft/:format",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 422
+      "line": 425
     },
     {
       "method": "DELETE",
       "path": "/api/admin/responses/:id",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 508
+      "line": 511
     },
     {
       "method": "DELETE",
       "path": "/api/responses/:id",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 550
+      "line": 553
     },
     {
       "method": "GET",

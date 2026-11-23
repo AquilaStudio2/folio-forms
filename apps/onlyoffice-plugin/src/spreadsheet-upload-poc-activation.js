@@ -13,7 +13,7 @@ export function spreadsheetUploadPocActivationCommand(supplied) {
     const targets = [];
     const slots = new Set();
     const projections = input.savedData === undefined ? null : [];
-    const values = projections ? new Map() : null;
+    const values = projections ? new Set() : null;
     let expectedProjections = 0;
     if (values) {
       const saved = input.savedData;
@@ -43,7 +43,7 @@ export function spreadsheetUploadPocActivationCommand(supplied) {
           Object.hasOwn(saved, field.key) ? saved[field.key] : null
         );
         if (value) {
-          values.set(JSON.stringify([field.id, null]), value);
+          values.add(JSON.stringify([field.id, null]));
         }
       }
       const { table } = input.bindings;
@@ -84,7 +84,7 @@ export function spreadsheetUploadPocActivationCommand(supplied) {
               if (values.has(key)) {
                 throw new Error("ตำแหน่งไฟล์ที่บันทึกแล้วซ้ำ");
               }
-              values.set(key, value);
+              values.add(key);
             }
           }
         }
@@ -205,7 +205,7 @@ export function spreadsheetUploadPocActivationCommand(supplied) {
         ) {
           throw new TypeError("ONLYOFFICE รุ่นนี้ยังคืนค่าช่องแนบที่บันทึกแล้วไม่ได้");
         }
-        projections.push({ range, value: values.get(slot) ?? "" });
+        projections.push(range);
         values.delete(slot);
       }
       targets.push(object);
@@ -250,14 +250,14 @@ export function spreadsheetUploadPocActivationCommand(supplied) {
         }
       }
       if (projections) {
-        for (const { range, value } of projections) {
-          if (range.getValue() === value) {
+        for (const range of projections) {
+          if (range.getValue() === "") {
             continue;
           }
-          // Only authenticated canonical projections change; worksheet and cell locks stay enabled.
+          // The canonical receipt stays in the picker. Never show its URL behind the button.
           range.cleanHyperlinks();
-          range.setValue(value);
-          if (range.getValue() !== value) {
+          range.setValue("");
+          if (range.getValue() !== "") {
             throw new Error("คืนค่าช่องแนบที่บันทึกแล้วไม่ได้");
           }
           const model = range.worksheet;

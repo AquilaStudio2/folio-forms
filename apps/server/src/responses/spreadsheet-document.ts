@@ -28,12 +28,20 @@ import {
   objectCleanupIntentGraceMs,
 } from "../operations/object-cleanup";
 import { readObject, putObject, objectKey } from "../storage";
-import { hasSpreadsheetAttachments } from "./attachment-data";
+import {
+  hasSpreadsheetAttachments,
+  spreadsheetAttachmentSlots,
+} from "./attachment-data";
+import {
+  rewriteSpreadsheetAttachmentLinks,
+  spreadsheetCellLinks,
+} from "./attachment-projection";
 
 /** Read-only copies remove only declared attachment controls; editable and legacy artifacts stay intact. */
 export const responseSpreadsheetExport = async (
   bytes: Uint8Array,
-  publishedTemplateId: string
+  publishedTemplateId: string,
+  liveDraftObjectKey?: string
 ): Promise<Uint8Array> => {
   const manifest = await prisma.fieldManifest.findUnique({
     include: {
@@ -54,17 +62,46 @@ export const responseSpreadsheetExport = async (
   if (!hasSpreadsheetAttachments(bindings)) {
     return bytes;
   }
+  let exported = bytes;
+  if (liveDraftObjectKey) {
+    const saved = readSpreadsheetWorkbook(await readObject(liveDraftObjectKey));
+    const live = readSpreadsheetWorkbook(bytes);
+    const savedContract = resolveSpreadsheetContract(bindings, saved);
+    const liveContract = resolveSpreadsheetContract(bindings, live);
+    const positions = new Map(
+      [...spreadsheetAttachmentSlots(savedContract)].map(({ key, address }) => [
+        key,
+        address,
+      ])
+    );
+    const slots = [...spreadsheetAttachmentSlots(liveContract)];
+    if (
+      live.sheet !== saved.sheet ||
+      positions.size !== slots.length ||
+      slots.some(({ key, address }) => positions.get(key) !== address)
+    ) {
+      throw new Error(
+        "The attachment positions changed in the workbook export"
+      );
+    }
+    const links = spreadsheetCellLinks(saved);
+    exported = rewriteSpreadsheetAttachmentLinks(
+      bytes,
+      live,
+      new Map(slots.map(({ address }) => [address, links.get(address) ?? ""]))
+    );
+  }
   const declared = new Set(
     [...bindings.fields, ...(bindings.table?.columns ?? [])]
       .filter((field) => field.attachment)
       .map((field) => field.id)
   );
   const retained = new Set(
-    spreadsheetUploadPocTargets(bytes, bindings)
+    spreadsheetUploadPocTargets(exported, bindings)
       .filter((target) => !declared.has(target.bindingId))
       .map((target) => target.bindingId)
   );
-  return stripSpreadsheetUploadPoc(bytes, retained);
+  return stripSpreadsheetUploadPoc(exported, retained);
 };
 
 interface SpreadsheetInitializationDependencies {

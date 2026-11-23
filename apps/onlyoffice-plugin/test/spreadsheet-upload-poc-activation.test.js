@@ -133,6 +133,7 @@ const harness = () => {
     cell: (row, column) => cells.get(`${row}:${column}`),
     history,
     historyDepth: () => historyDepth,
+    hyperlink: (row, column) => hyperlinks.get(`${row}:${column}`),
     metadata,
     mutations: () => mutations,
     object,
@@ -157,20 +158,21 @@ test("9.4 activation unlocks only validated POC object and retains move/resize l
   expect(h.unsavedHistory()).toBe(1);
 });
 
-test("retained canonical projection updates only verified attachment cells without discarding later answers or history", () => {
+test("retained Draft clears the old attachment URL without discarding later answers or history", () => {
   const h = harness();
   h.bindings.fields[0].attachment = { category: "Proof" };
   expect(
     h.run({ attachment: { file_link: "https://example.test/b" } }).ok
   ).toBe(true);
-  expect(h.cell(2, 1)).toBe("https://example.test/b");
-  expect(h.visible(2, 1)).toBe("https://example.test/b");
+  expect(h.cell(2, 1)).toBe("");
+  expect(h.visible(2, 1)).toBe("");
+  expect(h.hyperlink(2, 1)).toBeUndefined();
   expect(h.cell(2, 2)).toBe("LATER");
   expect(h.unsavedHistory()).toBe(0);
   expect(h.historyDepth()).toBe(0);
 });
 
-test("canonical table projections follow physical row_index across compact empty gaps", () => {
+test("retained Draft shows no sheet URLs for a saved table attachment after a physical gap", () => {
   const h = harness();
   h.bindings.fields = [];
   h.bindings.table = {
@@ -202,7 +204,7 @@ test("canonical table projections follow physical row_index across compact empty
     }).ok
   ).toBe(true);
   expect(h.cell(2, 1)).toBe("");
-  expect(h.cell(3, 1)).toBe("https://example.test/b");
+  expect(h.visible(3, 1) ?? "").toBe("");
   expect(h.cell(2, 2)).toBe("LATER");
 });
 

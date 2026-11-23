@@ -289,6 +289,7 @@ export function registerResponseRoutes(
         const response = await prisma.response.findUnique({
           select: {
             draftDocumentKey: true,
+            draftObjectKey: true,
             form: { select: { documentKind: true, version: true } },
             formId: true,
             publishedTemplateId: true,
@@ -312,7 +313,8 @@ export function registerResponseRoutes(
         if (
           response.status !== ResponseStatus.draft ||
           response.publishedVersion !== response.form.version ||
-          !documentKey
+          !documentKey ||
+          !response.draftObjectKey
         ) {
           fail(409, "stale_response", "The response is no longer editable");
         }
@@ -352,7 +354,8 @@ export function registerResponseRoutes(
         }
         workbook = await responseSpreadsheetExport(
           workbook,
-          response.publishedTemplateId
+          response.publishedTemplateId,
+          response.draftObjectKey
         );
         const headers = {
           "Cache-Control": "no-store",

@@ -126,11 +126,13 @@ const validateAttachmentCellProtection = (
   }
 };
 
+// oxlint-disable-next-line complexity -- Check both editable projections against the same protected worksheet layout.
 export const validateSpreadsheetEdits = (
   previous: SpreadsheetWorkbook,
   current: SpreadsheetWorkbook,
   contract: SpreadsheetContract,
-  locked: ReadonlySet<string> = new Set()
+  locked: ReadonlySet<string> = new Set(),
+  hiddenAttachmentCells?: ReadonlySet<string>
 ): void => {
   if (
     previous.sheet !== current.sheet ||
@@ -143,8 +145,13 @@ export const validateSpreadsheetEdits = (
       throw new Error(`The field position was changed: ${name}`);
     }
   }
-  if (contract.table?.columns.some((column) => column.attachment)) {
+  const hasTableAttachments = contract.table?.columns.some(
+    (column) => column.attachment
+  );
+  if (hasTableAttachments) {
     validateAttachmentTableStructure(previous, current);
+  }
+  if (hiddenAttachmentCells || hasTableAttachments) {
     validateAttachmentCellProtection(current, contract);
   }
   const inputs = spreadsheetInputRanges(contract, locked);
@@ -167,7 +174,10 @@ export const validateSpreadsheetEdits = (
       }
       continue;
     }
-    if (protectedCellChanged(before, after)) {
+    if (
+      !hiddenAttachmentCells?.has(address) &&
+      protectedCellChanged(before, after)
+    ) {
       throw new Error(`A protected cell was changed: ${address}`);
     }
   }
@@ -187,6 +197,16 @@ export const validateSpreadsheetEdits = (
                 link.range.lastRow,
                 link.range.lastColumn
               )
+          )
+      )
+      .filter(
+        ({ range }) =>
+          workbook !== previous ||
+          !hiddenAttachmentCells ||
+          range.firstRow !== range.lastRow ||
+          range.firstColumn !== range.lastColumn ||
+          !hiddenAttachmentCells.has(
+            `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`
           )
       )
       .map((link) => JSON.stringify(link))
