@@ -29,6 +29,7 @@ beforeEach(() => {
     id: documentKind,
     state: "draft",
     status: "draft",
+    submissions: [],
     userEmail: `${documentKind}@example.test`,
   }));
   vi.stubGlobal(
