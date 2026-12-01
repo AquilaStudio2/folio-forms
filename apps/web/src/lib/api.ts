@@ -226,6 +226,11 @@ export interface AdminResult {
   province: ResultAnswerDisplayValue;
   state: AdminResultState;
   submissionId: string | null;
+  submissions: {
+    createdAt: string;
+    id: string;
+    latestCorrectionNumber: number | null;
+  }[];
   submittedAt: string | null;
   updatedAt: string;
   userEmail: string;

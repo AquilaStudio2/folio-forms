@@ -56,7 +56,6 @@ const adminResultSelect = {
       data: true,
       id: true,
     },
-    take: 1,
   },
   updatedAt: true,
 } satisfies Prisma.ResponseSelect;
@@ -297,6 +296,11 @@ export function adminResultSummary(
     province: response.province,
     state: submitted ? "submitted" : "draft",
     submissionId: submission?.id ?? null,
+    submissions: response.submissions.map((entry) => ({
+      createdAt: entry.createdAt,
+      id: entry.id,
+      latestCorrectionNumber: entry.corrections[0]?.revision ?? null,
+    })),
     submittedAt: submission?.createdAt ?? null,
     updatedAt: response.updatedAt,
     userEmail: response.owner.email,

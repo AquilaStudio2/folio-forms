@@ -6,7 +6,7 @@ import {
 // oxlint-disable no-nested-ternary -- Keeps the three explicit loading, empty, and populated table states local to the route.
 import { Link, createFileRoute, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/app-shell";
 import { DocumentKindBadge } from "@/components/document-kind-badge";
@@ -550,59 +550,95 @@ const AdminResultsRoute = () => {
               </thead>
               <tbody>
                 {results.map((result) => (
-                  <tr
-                    className="border-b border-[var(--line)] last:border-0"
-                    key={result.id}
-                  >
-                    <td className="px-4 py-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold">
-                          {result.formTitle}
-                        </span>
-                        <DocumentKindBadge documentKind={result.documentKind} />
-                      </div>
-                      <div className="mt-1 font-mono text-xs text-[var(--ink-soft)]">
-                        {result.formPublicId}
-                      </div>
-                    </td>
-                    <td className="max-w-64 break-all px-4 py-4 text-[var(--ink-soft)]">
-                      {result.userEmail}
-                    </td>
-                    <td className="max-w-48 break-all px-4 py-4 text-[var(--ink-soft)]">
-                      {String(result.province ?? "-")}
-                    </td>
-                    <td className="max-w-48 break-all px-4 py-4 text-[var(--ink-soft)]">
-                      {String(result.month ?? "-")}
-                    </td>
-                    <td className="max-w-48 break-all px-4 py-4 text-[var(--ink-soft)]">
-                      {String(result.fiscalYear ?? "-")}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-4">
-                      <Badge
-                        tone={
-                          result.state === "submitted" ? "success" : "warning"
-                        }
-                      >
-                        {stateLabel(result.state)}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-4 text-[var(--ink-soft)]">
-                      {formatDate(result.updatedAt)}
-                    </td>
-                    <td className="px-4 py-4 text-[var(--ink-soft)]">
-                      {result.latestCorrectionNumber ?? "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-4 text-right">
-                      <Link
-                        className="font-semibold text-[var(--accent)] underline-offset-4 hover:underline"
-                        params={{ responseId: result.id }}
-                        to="/admin/results/$responseId"
-                        search={{ form: undefined }}
-                      >
-                        เปิดอ่าน
-                      </Link>
-                    </td>
-                  </tr>
+                  <Fragment key={result.id}>
+                    <tr className="border-b border-[var(--line)] last:border-0">
+                      <td className="px-4 py-4">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold">
+                            {result.formTitle}
+                          </span>
+                          <DocumentKindBadge
+                            documentKind={result.documentKind}
+                          />
+                        </div>
+                        <div className="mt-1 font-mono text-xs text-[var(--ink-soft)]">
+                          {result.formPublicId}
+                        </div>
+                      </td>
+                      <td className="max-w-64 break-all px-4 py-4 text-[var(--ink-soft)]">
+                        {result.userEmail}
+                      </td>
+                      <td className="max-w-48 break-all px-4 py-4 text-[var(--ink-soft)]">
+                        {String(result.province ?? "-")}
+                      </td>
+                      <td className="max-w-48 break-all px-4 py-4 text-[var(--ink-soft)]">
+                        {String(result.month ?? "-")}
+                      </td>
+                      <td className="max-w-48 break-all px-4 py-4 text-[var(--ink-soft)]">
+                        {String(result.fiscalYear ?? "-")}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-4">
+                        <Badge
+                          tone={
+                            result.state === "submitted" ? "success" : "warning"
+                          }
+                        >
+                          {stateLabel(result.state)}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-4 text-[var(--ink-soft)]">
+                        {formatDate(result.updatedAt)}
+                      </td>
+                      <td className="px-4 py-4 text-[var(--ink-soft)]">
+                        {result.latestCorrectionNumber ?? "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-4 text-right">
+                        <Link
+                          className="font-semibold text-[var(--accent)] underline-offset-4 hover:underline"
+                          params={{ responseId: result.id }}
+                          to="/admin/results/$responseId"
+                          search={{ form: undefined }}
+                        >
+                          เปิดอ่าน
+                        </Link>
+                      </td>
+                    </tr>
+                    {result.submissions.length > 0 ? (
+                      <tr className="border-b border-[var(--line)] bg-[var(--paper-soft)] last:border-0">
+                        <td className="px-4 py-3" colSpan={9}>
+                          <details>
+                            <summary className="cursor-pointer text-sm font-semibold text-[var(--ink-soft)]">
+                              ประวัติการส่ง ({result.submissions.length} ครั้ง)
+                            </summary>
+                            <ul className="mt-2 space-y-1 text-sm">
+                              {result.submissions.map((submission, index) => (
+                                <li
+                                  className="flex flex-wrap items-center gap-2"
+                                  key={submission.id}
+                                >
+                                  <span className="font-mono text-xs text-[var(--ink-soft)]">
+                                    {submission.id}
+                                  </span>
+                                  <span>
+                                    {index === 0
+                                      ? "ส่งล่าสุด"
+                                      : `ส่งครั้งที่ ${result.submissions.length - index}`}
+                                  </span>
+                                  <span className="text-[var(--ink-soft)]">
+                                    {formatDateTime(submission.createdAt)}
+                                  </span>
+                                  <span className="text-[var(--ink-soft)]">
+                                    Correction:{" "}
+                                    {submission.latestCorrectionNumber ?? "—"}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

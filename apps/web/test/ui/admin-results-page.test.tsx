@@ -36,6 +36,7 @@ const result = (id = "11111111-1111-4111-8111-111111111111"): AdminResult => ({
   province: null,
   state: "draft",
   submissionId: null,
+  submissions: [],
   submittedAt: null,
   updatedAt: "2026-10-15T00:00:00.000Z",
   userEmail: "owner@example.test",
