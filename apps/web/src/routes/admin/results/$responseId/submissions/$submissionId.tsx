@@ -1,4 +1,4 @@
-// oxlint-disable unicorn(filename-case) -- TanStack Router requires this dynamic route filename.
+// oxlint-disable unicorn/filename-case -- TanStack Router requires this dynamic route filename.
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -16,10 +16,10 @@ import type {
 
 // oxlint-disable-next-line complexity -- The detail owns read, history, revision, and export state.
 const SubmissionDetailPage = ({
-  formId,
+  responseId,
   submissionId,
 }: {
-  formId: string;
+  responseId: string;
   submissionId: string;
 }) => {
   const [submission, setSubmission] = useState<Submission | null>(null);
@@ -134,12 +134,13 @@ const SubmissionDetailPage = ({
   }
   const backLink = (
     <Link
-      to="/admin/forms/$formId/submissions"
-      params={{ formId }}
+      to="/admin/results/$responseId"
+      params={{ responseId }}
+      search={{ form: undefined }}
       className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink-soft)] hover:text-[var(--ink)]"
     >
       <ArrowLeft size={15} />
-      Back to submissions
+      กลับไปดูคำตอบ
     </Link>
   );
 
@@ -263,18 +264,18 @@ const SubmissionDetailPage = ({
 };
 
 const SubmissionDetailRoute = () => {
-  const { formId, submissionId } = useParams({
-    from: "/admin/forms/$formId/submissions/$submissionId",
+  const { responseId, submissionId } = useParams({
+    from: "/admin/results/$responseId/submissions/$submissionId",
   });
   return (
     <SubmissionDetailPage
       key={submissionId}
-      formId={formId}
+      responseId={responseId}
       submissionId={submissionId}
     />
   );
 };
 
 export const Route = createFileRoute(
-  "/admin/forms/$formId/submissions/$submissionId"
+  "/admin/results/$responseId/submissions/$submissionId"
 )({ component: SubmissionDetailRoute });

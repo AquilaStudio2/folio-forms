@@ -1030,7 +1030,7 @@ describe("VIEWER existing results access", () => {
     sessionRole = "admin";
     resultDocumentKind = "xlsx";
     const saved = stubDownloads();
-    await mount("/admin/forms/form/submissions/submission");
+    await mount(`/admin/results/${responseId}/submissions/submission`);
     const selector = await screen.findByRole("combobox", {
       name: "Select revision",
     });

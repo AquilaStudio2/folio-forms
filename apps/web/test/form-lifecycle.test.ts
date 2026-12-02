@@ -261,10 +261,9 @@ test("SSO returns preserve only known admin routes and opaque identifiers", () =
     "/admin/audit",
     "/admin/forms/new",
     `/admin/forms/${formId}`,
-    `/admin/forms/${formId}/submissions`,
-    `/admin/forms/${formId}/submissions/${responseId}`,
     `/admin/results/${responseId}`,
     `/admin/results/${responseId}/correction`,
+    `/admin/results/${responseId}/submissions/${responseId}`,
     `/admin/results/?form=${formId}`,
   ]) {
     expect(safeLegacySsoReturnPath(path)).toBe(path);
@@ -280,6 +279,8 @@ test("SSO returns preserve only known admin routes and opaque identifiers", () =
     `/ADMIN/results/${responseId}`,
     "/admin/users/delete",
     `/admin/forms/${responseId}`,
+    `/admin/forms/${formId}/submissions`,
+    `/admin/forms/${formId}/submissions/${responseId}`,
     `/admin/results?form=${formId}&form=${formId}`,
     `/admin/results?form=${responseId}`,
     `/admin/users?form=${formId}`,

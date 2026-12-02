@@ -94,9 +94,6 @@ beforeEach(() => {
         discarded: true,
       });
     }
-    if (url.pathname === `/api/admin/forms/${formId}/submissions`) {
-      return Response.json({ submissions: rows });
-    }
     if (url.pathname === "/api/admin/users") {
       return Response.json({
         pagination: { page: 1, pageSize: 20, total: 0, totalPages: 1 },
@@ -324,20 +321,6 @@ it("keeps an empty My responses footer visible with disabled navigation", async 
   for (const button of within(nav).getAllByRole("button")) {
     expect(button).toBeDisabled();
   }
-});
-
-it("paginates the directly accessible per-form Submissions list", async () => {
-  role = "admin";
-  await mount(`/admin/forms/${formId}/submissions`);
-  await screen.findByText("owner1@example.test");
-  expect(screen.queryByText("owner11@example.test")).not.toBeInTheDocument();
-  const nav = screen.getByRole("navigation", { name: "แบ่งหน้าคำตอบรายแบบฟอร์ม" });
-  await userEvent.click(within(nav).getByRole("button", { name: "หน้าถัดไป" }));
-  expect(screen.getByText("owner11@example.test")).toBeInTheDocument();
-  expect(screen.queryByText("owner1@example.test")).not.toBeInTheDocument();
-  expect(
-    screen.getByText("แสดง 11–11 จาก 11 รายการ · หน้า 2 จาก 2")
-  ).toBeInTheDocument();
 });
 
 it("replaces account-link rows on the next page and refetches the previous page", async () => {

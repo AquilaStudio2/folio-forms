@@ -5,7 +5,7 @@ import {
 } from "@onlyoffice/results-filters";
 // oxlint-disable no-nested-ternary -- Keeps the three explicit loading, empty, and populated table states local to the route.
 import { Link, createFileRoute, useSearch } from "@tanstack/react-router";
-import { Search } from "lucide-react";
+import { ArrowUpRight, Pencil, Search, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/app-shell";
@@ -14,6 +14,7 @@ import { ListPagination } from "@/components/list-pagination";
 import { Badge, Button, Card, Input, Notice, Spinner } from "@/components/ui";
 import {
   ApiError,
+  apiDelete,
   apiGet,
   apiPost,
   formatDate,
@@ -40,6 +41,27 @@ const errorMessage = (error: unknown) => {
     return "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่";
   }
   return "ไม่สามารถโหลดผลลัพธ์ได้ กรุณาลองใหม่อีกครั้ง";
+};
+
+const submissionDeleteErrorMessage = (error: unknown): string => {
+  if (error instanceof ApiError) {
+    if (error.code === "only_submission") {
+      return "ลบไม่ได้: นี่เป็น Submission เดียวของคำตอบนี้ กรุณาใช้การลบคำตอบถาวรที่หน้า Inspect แทน";
+    }
+    if (error.code === "editor_in_use") {
+      return "ลบไม่ได้: มีคนกำลังเปิดแก้ไขคำตอบนี้อยู่ กรุณาลองใหม่ภายหลัง";
+    }
+    if (error.code === "operation_in_progress") {
+      return "ลบไม่ได้: กำลังมีการประมวลผลคำตอบนี้อยู่ กรุณาลองใหม่ภายหลัง";
+    }
+    if (error.code === "attachment_outcome_unresolved") {
+      return (
+        error.userMessage ??
+        "ยังยืนยันผลเกี่ยวกับไฟล์แนบไม่ได้ กรุณาติดต่อผู้ดูแล และอย่าส่งคำขอเดิมซ้ำ"
+      );
+    }
+  }
+  return "ลบ Submission ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
 };
 
 const stateLabel = (state: AdminResultState) =>
@@ -93,6 +115,59 @@ const AdminResultsRoute = () => {
     filename?: string;
   } | null>(null);
   const followUpDialogRef = useRef<HTMLDialogElement>(null);
+  const [submissionDeleteTarget, setSubmissionDeleteTarget] = useState<{
+    id: string;
+    userEmail: string;
+  } | null>(null);
+  const [submissionDeleting, setSubmissionDeleting] = useState(false);
+  const [submissionDeleteError, setSubmissionDeleteError] = useState<
+    string | null
+  >(null);
+  const submissionDeleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const submissionDeleteFeedbackRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (submissionDeleteError) {
+      submissionDeleteFeedbackRef.current?.focus();
+    }
+  }, [submissionDeleteError]);
+
+  const requestSubmissionDelete = (
+    target: { id: string; userEmail: string },
+    trigger: HTMLButtonElement
+  ) => {
+    submissionDeleteTriggerRef.current = trigger;
+    setSubmissionDeleteError(null);
+    setSubmissionDeleteTarget(target);
+  };
+
+  const cancelSubmissionDelete = () => {
+    if (submissionDeleting) {
+      return;
+    }
+    setSubmissionDeleteTarget(null);
+    setSubmissionDeleteError(null);
+    submissionDeleteTriggerRef.current?.focus();
+    submissionDeleteTriggerRef.current = null;
+  };
+
+  const confirmSubmissionDelete = async () => {
+    if (!submissionDeleteTarget || submissionDeleting) {
+      return;
+    }
+    setSubmissionDeleting(true);
+    setSubmissionDeleteError(null);
+    try {
+      await apiDelete(`/api/admin/submissions/${submissionDeleteTarget.id}`);
+      setSubmissionDeleteTarget(null);
+      submissionDeleteTriggerRef.current = null;
+      setReloadVersion((value) => value + 1);
+    } catch (caughtError) {
+      setSubmissionDeleteError(submissionDeleteErrorMessage(caughtError));
+    } finally {
+      setSubmissionDeleting(false);
+    }
+  };
 
   useEffect(() => {
     const dialog = followUpDialogRef.current;
@@ -253,6 +328,56 @@ const AdminResultsRoute = () => {
   );
   return (
     <div className="space-y-6">
+      {submissionDeleteTarget ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/35 px-5"
+          role="presentation"
+        >
+          <div
+            aria-labelledby="delete-submission-title"
+            aria-modal="true"
+            className="w-full max-w-lg rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)] p-6 shadow-xl"
+            role="dialog"
+          >
+            <h2 className="text-lg font-semibold" id="delete-submission-title">
+              ยืนยันการลบ Submission
+            </h2>
+            <p className="mt-2 text-sm text-[var(--ink-soft)]">
+              ข้อมูลที่ส่งโดย {submissionDeleteTarget.userEmail} รวมถึงเอกสารและ
+              Correction ทั้งหมดของ Submission นี้จะหายไปทันทีและกู้คืนไม่ได้
+            </p>
+            {submissionDeleteError ? (
+              <div
+                className="mt-4 focus:outline-none"
+                ref={submissionDeleteFeedbackRef}
+                role="alert"
+                tabIndex={-1}
+              >
+                <Notice tone="danger">{submissionDeleteError}</Notice>
+              </div>
+            ) : null}
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                disabled={submissionDeleting}
+                onClick={cancelSubmissionDelete}
+                type="button"
+                variant="ghost"
+              >
+                ยกเลิก
+              </Button>
+              <Button
+                disabled={submissionDeleting}
+                onClick={confirmSubmissionDelete}
+                type="button"
+                variant="danger"
+              >
+                {submissionDeleting ? <Spinner /> : <Trash2 size={16} />}
+                {submissionDeleting ? "กำลังลบ…" : "ยืนยันการลบ"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <dialog
         ref={followUpDialogRef}
         aria-labelledby="attachment-follow-up-confirmation"
@@ -631,6 +756,47 @@ const AdminResultsRoute = () => {
                                     Correction:{" "}
                                     {submission.latestCorrectionNumber ?? "—"}
                                   </span>
+                                  <Link
+                                    className="inline-flex items-center gap-1 font-semibold text-[var(--accent)]"
+                                    params={{
+                                      responseId: result.id,
+                                      submissionId: submission.id,
+                                    }}
+                                    search={{ form: undefined }}
+                                    to="/admin/results/$responseId/submissions/$submissionId"
+                                  >
+                                    ดู <ArrowUpRight size={14} />
+                                  </Link>
+                                  {canManage ? (
+                                    <Link
+                                      className="inline-flex items-center gap-1 font-semibold"
+                                      params={{ responseId: result.id }}
+                                      search={{
+                                        form: undefined,
+                                        submissionId: submission.id,
+                                      }}
+                                      to="/admin/results/$responseId/correction"
+                                    >
+                                      แก้ไข <Pencil size={14} />
+                                    </Link>
+                                  ) : null}
+                                  {canManage ? (
+                                    <button
+                                      className="inline-flex items-center gap-1 font-semibold text-[var(--danger)]"
+                                      onClick={(event) =>
+                                        requestSubmissionDelete(
+                                          {
+                                            id: submission.id,
+                                            userEmail: result.userEmail,
+                                          },
+                                          event.currentTarget
+                                        )
+                                      }
+                                      type="button"
+                                    >
+                                      ลบ <Trash2 size={14} />
+                                    </button>
+                                  ) : null}
                                 </li>
                               ))}
                             </ul>

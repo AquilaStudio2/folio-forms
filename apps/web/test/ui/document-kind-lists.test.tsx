@@ -3,7 +3,6 @@ import { render, screen } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Route as SubmissionsRoute } from "@/routes/admin/forms/$formId/submissions/index";
 import { Route as ResultsRoute } from "@/routes/admin/results/index";
 import { Route as DashboardRoute } from "@/routes/dashboard";
 
@@ -56,7 +55,6 @@ describe("document kind badges on response lists", () => {
   it.each([
     ["dashboard", DashboardRoute],
     ["admin results", ResultsRoute],
-    ["form submissions", SubmissionsRoute],
   ] as const)("shows DOCX and Excel kinds on %s", async (_name, route) => {
     const Page = route.options.component as ComponentType;
     render(<Page />);

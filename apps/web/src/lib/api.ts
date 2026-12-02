@@ -526,10 +526,9 @@ const legacySsoAdminPaths = new Set([
   "/admin/users",
   "/admin/storage-templates",
 ]);
-const legacySsoAdminFormPattern =
-  /^\/admin\/forms\/[0-9a-f]{32}(?:\/submissions(?:\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?)?$/u;
+const legacySsoAdminFormPattern = /^\/admin\/forms\/[0-9a-f]{32}$/u;
 const legacySsoAdminResultPattern =
-  /^\/admin\/results\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\/correction)?$/u;
+  /^\/admin\/results\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\/correction|\/submissions\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?$/u;
 
 export const safeLegacySsoReturnPath = (value: unknown): string | null => {
   const path = safeReturnPath(value);

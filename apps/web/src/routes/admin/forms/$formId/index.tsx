@@ -2,7 +2,6 @@
 // oxlint-disable complexity -- Form editor coordinates loading, publishing, and editor state.
 import {
   createFileRoute,
-  Link,
   useBlocker,
   useNavigate,
   useParams,
@@ -11,7 +10,6 @@ import {
   ArrowLeft,
   Check,
   Copy,
-  ExternalLink,
   FileText,
   Globe2,
   Save,
@@ -944,37 +942,19 @@ const FormEditorRoute = () => {
           </div>
         </div>
       ) : null}
-      <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <div className="mb-2 flex items-center gap-2">
-            <Badge tone={status.tone}>{status.label}</Badge>
-            <span className="text-sm text-[var(--ink-soft)]">
-              ตัวแก้ไขสำหรับผู้ดูแล
-            </span>
-          </div>
-          <h1 className="text-3xl font-bold tracking-[-0.04em]">
-            {loadedForm.title}
-          </h1>
-          <p className="mt-2 max-w-2xl text-[var(--ink-soft)]">
-            {loadedForm.description || "จัดรูปแบบเอกสาร แล้วเผยแพร่เมื่อพร้อม"}
-          </p>
+      <div className="mb-7">
+        <div className="mb-2 flex items-center gap-2">
+          <Badge tone={status.tone}>{status.label}</Badge>
+          <span className="text-sm text-[var(--ink-soft)]">
+            ตัวแก้ไขสำหรับผู้ดูแล
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-4">
-          <Link
-            to="/admin/results"
-            search={{ form: publicId }}
-            className="inline-flex items-center gap-2 text-sm font-semibold underline underline-offset-4"
-          >
-            ดูคำตอบ <ExternalLink size={15} />
-          </Link>
-          <Link
-            to="/admin/forms/$formId/submissions"
-            params={{ formId: publicId }}
-            className="inline-flex items-center gap-2 text-sm font-semibold underline underline-offset-4"
-          >
-            ดูประวัติการส่งทั้งหมดของทุกคน <ExternalLink size={15} />
-          </Link>
-        </div>
+        <h1 className="text-3xl font-bold tracking-[-0.04em]">
+          {loadedForm.title}
+        </h1>
+        <p className="mt-2 max-w-2xl text-[var(--ink-soft)]">
+          {loadedForm.description || "จัดรูปแบบเอกสาร แล้วเผยแพร่เมื่อพร้อม"}
+        </p>
       </div>
       {error || notice || operationBusy ? (
         <div ref={feedbackRef} className="mb-4 space-y-2" tabIndex={-1}>
