@@ -12,3 +12,4 @@ List all unapplied panel changes by kind and original worksheet/range or existin
 
 - Chromium/ONLYOFFICE: switched from `Form!A1:D5` to `F8`, saw the blocked Save name the original table, returned to its settings, and discarded that draft without saving.
 - Bundle regressions cover cross-sheet targets, an unavailable target, per-item discard, repair order ownership and busy locking, and refusing an attachment retag when a second draft would block its required save.
+- Follow-up: the single discard action now removes only the selected unapplied item immediately. Navigation away from the whole Form still requires confirmation when work would be lost.

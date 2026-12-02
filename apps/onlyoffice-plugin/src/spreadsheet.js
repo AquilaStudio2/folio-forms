@@ -1724,39 +1724,12 @@ export function initializeSpreadsheet(options, setStatus) {
           ? confirmedColumns.values().next().value || existing
           : caption;
     });
-    let discardTarget = null;
-    const discardPrompt = document.createElement("p");
-    discardPrompt.id = "spreadsheet-discard-draft-help";
-    discardPrompt.setAttribute("role", "status");
-    panel.append(discardPrompt);
-    const closeDiscard = () => {
-      discardTarget = null;
-      discardPrompt.hidden = true;
-      confirmDiscard.hidden = true;
-      cancelDiscard.hidden = true;
-    };
     const discardDraft = button("ทิ้งการตั้งค่ารายการนี้", () => {
       const target = pending.value;
       captureDraft();
-      const draft = drafts.get(target);
-      if (!draft) {
+      if (!drafts.delete(target)) {
         return;
       }
-      discardTarget = target;
-      discardPrompt.textContent = `ทิ้งการตั้งค่าที่ยังไม่ได้ใช้: ${draftLabel(draft.target)}?`;
-      discardPrompt.hidden = false;
-      confirmDiscard.hidden = false;
-      cancelDiscard.hidden = false;
-      focusAfterAction = cancelDiscard;
-    });
-    const confirmDiscard = button("ยืนยันทิ้งการตั้งค่า", () => {
-      const target = discardTarget;
-      closeDiscard();
-      captureDraft();
-      if (!drafts.has(target)) {
-        return;
-      }
-      drafts.delete(target);
       if (target === draftKey()) {
         loadEntry(editing ? [editingKind, editing] : null);
       } else if (target === displayedRepair?.draftKey) {
@@ -1766,13 +1739,6 @@ export function initializeSpreadsheet(options, setStatus) {
       renderPending();
       focusAfterAction = drafts.size ? pending : existing;
     });
-    const cancelDiscard = button("เก็บการตั้งค่าไว้", () => {
-      closeDiscard();
-      focusAfterAction = discardDraft;
-    });
-    confirmDiscard.setAttribute("aria-describedby", discardPrompt.id);
-    cancelDiscard.setAttribute("aria-describedby", discardPrompt.id);
-    closeDiscard();
     returnToDraft.className = "secondary-action";
     discardDraft.className = "secondary-action";
     const captureRepair = () => {

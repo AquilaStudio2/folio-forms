@@ -1,5 +1,7 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
+ทบทวนจากฐาน `f5f0f9928c` วันที่ 2 ธันวาคม 2026: ทิ้งรายการตั้งค่า Excel ที่เลือกได้ในการกดครั้งเดียว และเพิ่ม log วินิจฉัยการโหลดหมวด DCM โดยคงผล HTTP และนโยบายไม่ส่งคำขอเดิมซ้ำ ดู §§05, 08
+
 ทบทวนการกู้รายการค้างของ Admin วันที่ 2 ธันวาคม 2026 บน `fix/admin-authoring-recovery` จากฐาน `22798a9` ดู §§05, 08 และ [สเปกและผลตรวจตามตั๋ว](../admin-authoring-recovery/spec.md) ขอบเขตไม่เปลี่ยน Published Template, Response หรือการอัปโหลดไฟล์ และยังไม่ยืนยันต้นเหตุที่หัวข้อเอกสารไม่ขึ้นตอนเปิดครั้งแรกในบางครั้ง
 
 ทบทวน merge วันที่ 20 พฤศจิกายน 2026 จาก `main` ฐาน `666c91e4cc` และ integration `b1d7806cd9`: รักษาการเลือกแก้หรือลบเฉพาะ Submission ร่วมกับ ECM/XLSX safety fences. ดู §§09, 10 และ 20. การตรวจ integration ใช้ PostgreSQL และ object storage แยก พร้อม ECM จำลอง ไม่ทดสอบ provider จริงหรือ Production.
@@ -434,7 +436,7 @@ XLSX ไม่รับนำเข้าต้นแบบ ใช้ native edi
 
 ใน XLSX การใช้ค่าจากแผงตั้งค่ายังอยู่เฉพาะ editor opening และไม่เปลี่ยน `DraftFieldRule` หรือ workbook ที่บันทึก. Save/Publish ส่งชุดกฎและ snapshot ที่ตรวจร่วมกันเข้า Operation ภายใต้ opening, actor/session, lease และ base revision. เมื่อยืนยัน bytes แล้ว Server commit กฎและ pointer/hash ของ workbook พร้อม revision ใน transaction เดียว. จนถึงจุดนั้น การเปิดใหม่และการอ่านฉบับบันทึกใช้คู่เดิม. ถ้าคำตอบของ Save หาย ให้ตรวจ checkpoint ของคำขอเดิม ไม่ส่งใหม่อัตโนมัติ. ตั้งใจยังไม่ผูกตำแหน่งกับตำแหน่งที่สูญหายเป็นคนละสถานะ.
 
-แผง Excel แสดงตาราง ช่องเดี่ยว และคอลัมน์ที่ยังไม่ได้ยืนยันตามช่วงเดิมหรือชื่อ/Tag ของช่อง ให้กลับไปยังรายการหรือยืนยันทิ้งทีละรายการได้ การทิ้งไม่ย้อนการเปลี่ยนใน workbook ที่ยืนยันไปแล้ว ตัวเลขลำดับคอลัมน์ตอนผูกตารางใหม่ยังอยู่เมื่อเปลี่ยนรายการ ต้องกลับไปช่วงเดิมก่อนใช้ และแก้เลขไม่ได้ขณะระบบผูกตำแหน่ง บันทึกแบบร่าง เผยแพร่ และการเปลี่ยน Tag ที่ต้องบันทึกต้นแบบต่อทันทีไม่ข้ามรายการอื่นที่ค้าง
+แผง Excel แสดงตาราง ช่องเดี่ยว และคอลัมน์ที่ยังไม่ได้ยืนยันตามช่วงเดิมหรือชื่อ/Tag ของช่อง ให้กลับไปยังรายการหรือกด **ทิ้งการตั้งค่ารายการนี้** เพื่อทิ้งเฉพาะรายการที่เลือกทันที การทิ้งไม่ย้อนการเปลี่ยนใน workbook ที่ยืนยันไปแล้ว ตัวเลขลำดับคอลัมน์ตอนผูกตารางใหม่ยังอยู่เมื่อเปลี่ยนรายการ ต้องกลับไปช่วงเดิมก่อนใช้ และแก้เลขไม่ได้ขณะระบบผูกตำแหน่ง บันทึกแบบร่าง เผยแพร่ และการเปลี่ยน Tag ที่ต้องบันทึกต้นแบบต่อทันทีไม่ข้ามรายการอื่นที่ค้าง
 
 เมื่อ Admin จะออกจากหน้า Form ทั้ง Excel และ Word ให้เลือกอยู่ต่อหรือยืนยันทิ้งการแก้ไขในหน้า งานที่กำลังบันทึกให้รอผลก่อนออก การออกไม่ยกเลิกคำขอเดิมและไม่ล้าง checkpoint เบราว์เซอร์อาจเตือนเมื่อรีเฟรชหรือปิดหน้าต่าง แต่ไม่ได้เก็บการแก้ไขที่ยังไม่บันทึกให้กู้หลังเปิดใหม่
 
@@ -783,6 +785,8 @@ Bearer ใน PostgreSQL เข้ารหัสและแยก key ออ�
 การเปลี่ยน cache เป็น ready ต้อง lock แถว job ที่ owner/generation ตรงกันผ่าน materialized CTE ก่อน แล้วตรวจ deadline ของแถวที่ lock ได้กับทั้ง policy clock และ `clock_timestamp()` ของ PostgreSQL ภายในคำสั่งเดียว UPDATE ที่รอ row lock จนเลย deadline จึงไม่ทำให้ token กลับมาใช้งานได้
 
 ไม่มี ECM login UI หรือ public token endpoint และไม่มี credentials/Bearer ใน browser, answers หรือ workbook การเรียก category/upload/delete ที่ถูกปฏิเสธไม่ถูกส่งซ้ำหลัง refresh โดยอัตโนมัติ ผลจาก isolated HTTP double และ native browser เป็นหลักฐานคนละประเภท ไม่รับรอง provider matrix จาก Folio file-size validation
+
+เมื่อโหลดหมวดไม่สำเร็จ backend บันทึก `[ecm]` แบบ JSON เพื่อแยกการตั้งค่า, สถานะ token/PostgreSQL, การ login, การเชื่อมต่อ และข้อมูลตอบกลับ DCM สำหรับ HTTP error ของหมวด ระบุ status, generation และว่าใช้ token จาก cache หรือเพิ่งได้จาก shared login เท่านั้น ไม่บันทึก URL, headers, credentials, token, response body หรือข้อความ exception และไม่เปลี่ยนการ retry หรือข้อความที่ผู้ใช้เห็น
 
 Scalar และ table-row slots ใช้ File จริงใน host เดิมจน explicit User Save Draft/Submit หรือ final Save Correction Server ตรวจ actual bytes ขนาด 2–10,000,000 bytes และนามสกุลท้ายชื่อ `.pdf`, `.docx`, `.xlsx`, `.png`, `.txt` แบบไม่แยกตัวพิมพ์ ไม่ใช้ MIME/Content-Length เป็นหลักฐานและไม่ตรวจเนื้อหา ไม่เขียน attachment binary ลง RustFS/JSON/XLSX ก่อน external write ตรวจ root scalar `docs_number` ตาม native Field rules; legacy เท่านั้นที่เพิ่ม `fiscal_year` prerequisite ตรวจชื่อไฟล์รวมและหยุดพร้อมระบุ Field/physical row หากผิด ไม่แก้ unsafe characters Mode `template` ใช้ชื่อฐานซ้ำตาม contract ด้านล่าง ไม่เลือก destination ใหม่เพื่อหลบ resource/unknown guard
 

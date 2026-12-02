@@ -222,10 +222,6 @@ test("repairing a missing table anchor requires explicit column choices and stay
   expect(harness.statusElement.textContent).not.toContain("Sheet1!A1:B2");
   pending.value = repairAt("D4:E5").value;
   await click(harness, "ทิ้งการตั้งค่ารายการนี้");
-  await click(harness, "เก็บการตั้งค่าไว้");
-  expect(repairAt("D4:E5")).toBeDefined();
-  await click(harness, "ทิ้งการตั้งค่ารายการนี้");
-  await click(harness, "ยืนยันทิ้งการตั้งค่า");
   expect(repairAt("D4:E5")).toBeUndefined();
   expect(control(harness, "Left (left)").value).toBe("2");
   expect(harness.spreadsheetNames.size).toBe(0);
@@ -307,7 +303,6 @@ test("draft recovery distinguishes saved bindings from exact cross-sheet selecti
   expect(applied.fields[0].label).toBe("Pending saved Choice");
   selectPending("Other sheet");
   await click(harness, "ทิ้งการตั้งค่ารายการนี้");
-  await click(harness, "ยืนยันทิ้งการตั้งค่า");
   const { bindings: retained } = await working(harness);
   expect(retained.fields[0].label).toBe("Pending saved Choice");
   expect(pending.parentNode.hidden).toBe(true);
