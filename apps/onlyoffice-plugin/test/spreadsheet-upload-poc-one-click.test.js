@@ -1123,21 +1123,38 @@ test("category chooser rejects forged, stale and unlisted choices without changi
   expect(harness.categoryPopup.requests).toEqual([]);
 });
 
-test("missing background show handshake fails cleanly and releases authoring", async () => {
+test("a missing category popup can be retried in the same editor without writing on retry or cancel", async () => {
   const { harness, state, projections } = await setup({ categoryPopup: false });
   action(harness).click();
   await flushPlugin();
+  const first = harness.messages.findLast(
+    ({ message }) => message.type === "attachment-category-popup-state"
+  ).message;
   harness.expireCapabilityRequests();
+  await flushPlugin();
+  expect(action(harness).disabled).toBe(false);
+  expect(harness.statusElement.textContent).toContain("กดปุ่มเดิมเพื่อลองอีกครั้ง");
+  expect(harness.statusElement.textContent).not.toContain("เปิดตัวแก้ไขใหม่");
+  expect(harness.messages.at(-1)?.message).toMatchObject({
+    requestId: first.requestId,
+    type: "attachment-category-popup-close",
+  });
+
+  const popup = attachCategoryPopup(harness);
+  action(harness).click();
+  await flushPlugin();
+  descendants(popup.body)
+    .find((node) => node.textContent === "ยกเลิก")
+    .click();
   await flushPlugin();
   expect(state()).toEqual(empty());
   expect(projections).toEqual([]);
-  expect(action(harness).disabled).toBe(false);
-  expect(harness.statusElement.textContent).toContain("เปิดตัวแก้ไขใหม่");
-  expect(
-    harness.messages.findLast(
-      ({ message }) => message.type === "attachment-category-popup-close"
-    )
-  ).toBeDefined();
+  expect(harness.requests.filter(({ method }) => method !== "GET")).toEqual([]);
+
+  action(harness).click();
+  await flushPlugin();
+  await confirmCategory(harness);
+  expect(state().fields[0].attachment).toEqual(choice("หลักฐาน"));
 });
 
 test("a retry discards an older category response and a shown chooser has no human-choice deadline", async () => {

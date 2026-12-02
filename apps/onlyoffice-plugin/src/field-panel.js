@@ -1,6 +1,9 @@
 // oxlint-disable func-style sort-keys no-implicit-globals no-unused-vars consistent-function-scoping complexity prefer-named-capture-group require-unicode-regexp avoid-new prefer-await-to-callbacks no-empty-function no-useless-return logical-assignment-operators no-useless-spread no-await-in-loop prefer-await-to-then prefer-dom-node-remove prefer-dom-node-append no-plusplus prefer-spread -- Plugin runs inside the constrained ONLYOFFICE host runtime.
 import { FIELD_RULE_POLICIES, PANEL_IDS } from "./constants.js";
 
+export const PENDING_WORD_POLICY_MESSAGE =
+  "กรุณาบันทึกหรือยกเลิกนโยบายฟิลด์ที่ยังไม่ได้บันทึกก่อน";
+
 export function appendPanelChild(parent, child) {
   if (!parent || !child) {
     return;
@@ -126,12 +129,26 @@ export function createFieldPanel(getFields) {
     }
   }
 
+  function updatePolicyPending() {
+    const fields = getFields();
+    const pending = fields.hasPendingPolicy();
+    if (panelElements.pending) {
+      panelElements.pending.hidden = !pending;
+    }
+    if (panelElements.discard) {
+      panelElements.discard.hidden = !pending;
+      setPanelDisabled(panelElements.discard, fields.state.saving);
+    }
+  }
+
   function updateFieldPanel() {
     const fields = getFields();
     const fieldPanelState = fields.state;
     const { selection } = fieldPanelState;
     const hasSelection = Boolean(selection?.controlKey);
     const hasTag = Boolean(selection?.tag);
+    const canEditPolicy =
+      Boolean(selection?.internalId) && !fieldPanelState.saving;
     const pictureSelection = fields.isPictureSelection();
     const { query } = panelElements;
     const policy = panelElements.policySelect;
@@ -156,9 +173,13 @@ export function createFieldPanel(getFields) {
       policy.value = fieldPanelState.prefillPolicy;
     }
 
-    setPanelDisabled(required, !hasSelection);
-    setPanelDisabled(policy, !hasSelection || pictureSelection);
-    setPanelDisabled(panelElements.save, !hasSelection || !hasTag);
+    setPanelDisabled(required, !canEditPolicy);
+    setPanelDisabled(policy, !canEditPolicy || pictureSelection);
+    setPanelDisabled(
+      panelElements.save,
+      !hasSelection || !hasTag || fieldPanelState.saving
+    );
+    updatePolicyPending();
     setPanelDisabled(query, !hasSelection || pictureSelection);
     setPanelDisabled(panelElements.search, !hasSelection || pictureSelection);
     setPanelDisabled(
@@ -276,15 +297,16 @@ export function createFieldPanel(getFields) {
       event.preventDefault?.();
       void getFields().saveFieldRule();
     });
+    bindPanelEvent(panelElements.discard, "click", () => {
+      getFields().discardPolicyDrafts();
+    });
     bindPanelEvent(panelElements.required, "change", (event) => {
-      const fieldPanelState = getFields().state;
-      fieldPanelState.required = Boolean(event.target?.checked);
+      getFields().updatePolicyDraft("required", Boolean(event.target?.checked));
     });
     bindPanelEvent(panelElements.policySelect, "change", (event) => {
-      const fieldPanelState = getFields().state;
       const value = event.target?.value;
       if (FIELD_RULE_POLICIES.includes(value)) {
-        fieldPanelState.prefillPolicy = value;
+        getFields().updatePolicyDraft("prefillPolicy", value);
       }
     });
     bindPanelEvent(panelElements.query, "input", (event) => {
@@ -374,6 +396,20 @@ export function createFieldPanel(getFields) {
       return;
     }
 
+    const { policyForm } = panelElements;
+    if (policyForm) {
+      const pending = document.createElement("p");
+      pending.id = "field-policy-pending";
+      pending.setAttribute("role", "status");
+      pending.textContent = PENDING_WORD_POLICY_MESSAGE;
+      const discard = document.createElement("button");
+      discard.id = "field-policy-discard";
+      discard.type = "button";
+      discard.textContent = "ยกเลิกนโยบายฟิลด์ที่ยังไม่ได้บันทึกทั้งหมด";
+      policyForm.append(pending, discard);
+      Object.assign(panelElements, { discard, pending });
+    }
+
     panel.hidden = false;
     panel.setAttribute?.("aria-hidden", "false");
     bindFieldPanelEvents();
@@ -388,5 +424,6 @@ export function createFieldPanel(getFields) {
     setPanelStatus,
     setupFieldPanel,
     updateFieldPanel,
+    updatePolicyPending,
   };
 }

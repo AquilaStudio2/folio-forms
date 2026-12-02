@@ -17,9 +17,14 @@ import {
   safeFieldSelection,
 } from "./values.js";
 
+const DEFAULT_POLICY = { prefillPolicy: "editable", required: false };
+
 export function createFields(options, office, bridge, panel, api) {
   let selectionSequence = 0;
   let schemaRequestSequence = 0;
+  let ruleWriteVersion = 0;
+  let savedPolicy = DEFAULT_POLICY;
+  const policyDrafts = new Map();
   const fieldPanelState = {
     currentPointer: null,
     prefillPolicy: "editable",
@@ -59,6 +64,50 @@ export function createFields(options, office, bridge, panel, api) {
     return Boolean(left && right && left.controlKey === right.controlKey);
   }
 
+  function hasPendingPolicy() {
+    return policyDrafts.size > 0;
+  }
+
+  function selectedPolicyDraft() {
+    return policyDrafts.get(fieldPanelState.selection?.internalId);
+  }
+
+  function restorePolicy() {
+    const draft = selectedPolicyDraft();
+    fieldPanelState.required = draft?.required ?? savedPolicy.required;
+    fieldPanelState.prefillPolicy =
+      draft?.prefillPolicy ?? savedPolicy.prefillPolicy;
+  }
+
+  function updatePolicyDraft(key, value) {
+    const id = fieldPanelState.selection?.internalId;
+    if (!id || fieldPanelState.saving) {
+      return;
+    }
+    const draft = {
+      ...selectedPolicyDraft(),
+      [key]: value === savedPolicy[key] ? undefined : value,
+    };
+    if (draft.required !== undefined || draft.prefillPolicy !== undefined) {
+      policyDrafts.set(id, draft);
+    } else {
+      policyDrafts.delete(id);
+    }
+    restorePolicy();
+    panel.updatePolicyPending();
+    bridge.setTemplatePanelPending(hasPendingPolicy());
+  }
+
+  function discardPolicyDrafts() {
+    if (fieldPanelState.saving || !hasPendingPolicy()) {
+      return;
+    }
+    policyDrafts.clear();
+    restorePolicy();
+    panel.updateFieldPanel();
+    bridge.setTemplatePanelPending(false);
+  }
+
   function isPictureSelection(selection = fieldPanelState.selection) {
     return selection?.controlType === "picture";
   }
@@ -85,8 +134,8 @@ export function createFields(options, office, bridge, panel, api) {
 
   function applyDefaultPolicyState() {
     fieldPanelState.currentPointer = null;
-    fieldPanelState.prefillPolicy = "editable";
-    fieldPanelState.required = false;
+    savedPolicy = DEFAULT_POLICY;
+    restorePolicy();
     fieldPanelState.rules = [];
     fieldPanelState.selectedPointer = null;
   }
@@ -211,11 +260,15 @@ export function createFields(options, office, bridge, panel, api) {
     const pictureSelection = isPictureSelection();
 
     const { selectionId } = selection;
+    const writeVersion = ruleWriteVersion;
     try {
       const payload = await requestFieldApi(api.adminFormPath("field-rules"), {
         method: "GET",
       });
-      if (fieldPanelState.selection?.selectionId !== selectionId) {
+      if (
+        fieldPanelState.selection?.selectionId !== selectionId ||
+        ruleWriteVersion !== writeVersion
+      ) {
         return { ignored: true, ok: false, rules: [] };
       }
 
@@ -232,10 +285,13 @@ export function createFields(options, office, bridge, panel, api) {
       fieldPanelState.currentPointer = pictureSelection
         ? null
         : rule?.prefillPointer || null;
-      fieldPanelState.prefillPolicy = pictureSelection
-        ? "editable"
-        : rule?.prefillPolicy || "editable";
-      fieldPanelState.required = rule?.required === true;
+      savedPolicy = {
+        prefillPolicy: pictureSelection
+          ? "editable"
+          : rule?.prefillPolicy || "editable",
+        required: rule?.required === true,
+      };
+      restorePolicy();
       fieldPanelState.selectedPointer = null;
       panel.updateFieldPanel();
       panel.setPanelStatus("โหลดนโยบายฟิลด์แล้ว", "success");
@@ -483,6 +539,9 @@ export function createFields(options, office, bridge, panel, api) {
   }
 
   async function saveFieldRule(overrides) {
+    if (fieldPanelState.saving) {
+      return { ignored: true, ok: false };
+    }
     const { selection } = fieldPanelState;
     if (!selection?.controlKey || !selection.tag) {
       return { error: "ยังไม่ได้เลือกฟิลด์", ok: false };
@@ -543,16 +602,21 @@ export function createFields(options, office, bridge, panel, api) {
             prefillPolicy: "editable",
           }
         : normalizedRule;
+      ++ruleWriteVersion;
+      if (policyDrafts.delete(selection.internalId) && !hasPendingPolicy()) {
+        bridge.setTemplatePanelPending(false);
+      }
       if (fieldPanelState.selection?.selectionId !== selectionId) {
-        return { ignored: true, ok: false };
+        void loadFieldRules();
+        return { ok: true, rule };
       }
       fieldPanelState.rules = fieldPanelState.rules
         .filter((candidate) => candidate.tag !== body.previousTag)
         .filter((candidate) => candidate.tag !== rule.tag)
         .concat(rule);
       fieldPanelState.currentPointer = rule.prefillPointer;
-      fieldPanelState.prefillPolicy = rule.prefillPolicy;
-      fieldPanelState.required = rule.required;
+      savedPolicy = rule;
+      restorePolicy();
       fieldPanelState.selection.previousTag = rule.tag;
       fieldPanelState.selection.documentTag = rule.tag;
       panel.setPanelStatus("บันทึกนโยบายฟิลด์แล้ว", "success");
@@ -634,8 +698,10 @@ export function createFields(options, office, bridge, panel, api) {
     applySchemaPointer,
     clearPicturePrefillState,
     copySchemaPointer,
+    discardPolicyDrafts,
     getPanelState,
     hasNextSchemaPage,
+    hasPendingPolicy,
     isPictureSelection,
     loadFieldRules,
     loadSchemaPage,
@@ -644,6 +710,7 @@ export function createFields(options, office, bridge, panel, api) {
     saveFieldRule,
     selectSchemaPointer,
     setSchemaQuery,
+    updatePolicyDraft,
     state: fieldPanelState,
   };
 }

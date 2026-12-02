@@ -177,9 +177,10 @@ test("repairing a missing table anchor requires explicit column choices and stay
     key: "rows",
     label: "Rows",
   };
+  const native = { address: "A1:B2", names: {} };
   const harness = templateHarness({
     spreadsheetBindings: { fields: [], table, version: 1 },
-    spreadsheetSelection: { address: "A1:B2", names: {} },
+    spreadsheetSelection: native,
   });
   acknowledgeBridge(harness);
   await flushPlugin();
@@ -191,15 +192,43 @@ test("repairing a missing table anchor requires explicit column choices and stay
   expect(harness.spreadsheetNames.size).toBe(0);
   expect(harness.statusElement.textContent).toContain("ระบุลำดับคอลัมน์ให้ครบ");
 
-  // Leaving the panel choice cancels it without touching the native workbook.
-  existing.value = "";
-  existing.dispatchEvent({ type: "change" });
-  expect(harness.spreadsheetNames.size).toBe(0);
+  native.address = "D4:E5";
+  harness.window.Asc.plugin.init();
+  await flushPlugin();
   existing.value = table.id;
   existing.dispatchEvent({ type: "change" });
   expect(control(harness, "Left (left)").value).toBe("");
-  control(harness, "Left (left)").value = "2";
+  control(harness, "Left (left)").value = "1";
+  control(harness, "Left (left)").dispatchEvent({ type: "input" });
+  const pending = control(harness, "รายการตั้งค่าที่ยังไม่ได้ใช้");
+  const repairAt = (address) =>
+    pending.children.find((item) =>
+      item.textContent.includes(`Sheet1!${address}`)
+    );
+  await expect(save(harness)).resolves.toMatchObject({
+    error: expect.stringContaining("Sheet1!A1:B2"),
+    ok: false,
+  });
+  await flushPlugin();
+  pending.value = repairAt("A1:B2").value;
+  await click(harness, "กลับไปแก้ไขรายการ");
+  expect(native.address).toBe("A1:B2");
+  expect(existing.value).toBe(table.id);
+  expect(control(harness, "Left (left)").value).toBe("2");
   control(harness, "Right (right)").value = "1";
+  await click(harness, "ผูกตำแหน่งใหม่กับช่วงที่เลือก");
+  expect(harness.spreadsheetNames.size).toBe(0);
+  expect(harness.statusElement.textContent).toContain("Sheet1!D4:E5");
+  expect(harness.statusElement.textContent).not.toContain("Sheet1!A1:B2");
+  pending.value = repairAt("D4:E5").value;
+  await click(harness, "ทิ้งการตั้งค่ารายการนี้");
+  await click(harness, "เก็บการตั้งค่าไว้");
+  expect(repairAt("D4:E5")).toBeDefined();
+  await click(harness, "ทิ้งการตั้งค่ารายการนี้");
+  await click(harness, "ยืนยันทิ้งการตั้งค่า");
+  expect(repairAt("D4:E5")).toBeUndefined();
+  expect(control(harness, "Left (left)").value).toBe("2");
+  expect(harness.spreadsheetNames.size).toBe(0);
   await click(harness, "ผูกตำแหน่งใหม่กับช่วงที่เลือก");
   expect(harness.spreadsheetNames.get(table.anchor)).toBe("'Sheet1'!A1:B2");
   expect(harness.spreadsheetNames.get(spreadsheetColumnAnchor(first.id))).toBe(
@@ -208,6 +237,86 @@ test("repairing a missing table anchor requires explicit column choices and stay
   expect(
     harness.spreadsheetNames.get(spreadsheetColumnAnchor("folio_right"))
   ).toBe("'Sheet1'!$A$1:$A$2");
+  expect(harness.requests).toHaveLength(0);
+});
+
+test("draft recovery distinguishes saved bindings from exact cross-sheet selections", async () => {
+  const native = {
+    address: "A1",
+    names: { saved_choice: "'Sheet1'!$A$1" },
+    sheet: "Sheet1",
+    sheets: ["Sheet1", "Other sheet"],
+  };
+  const harness = templateHarness({
+    serializeCommands: true,
+    spreadsheetSelection: native,
+  });
+  acknowledgeBridge(harness);
+  await flushPlugin();
+  const title = control(harness, "Title · ชื่อช่อง");
+  const kind = control(harness, "กำหนดช่วงที่เลือกเป็น");
+  const existing = control(harness, "ช่องที่บันทึกแล้ว");
+  const pending = control(harness, "รายการตั้งค่าที่ยังไม่ได้ใช้");
+  const selectNative = async (sheet, address) => {
+    Object.assign(native, { address, sheet });
+    await harness.window.FormBridge.refreshSelection();
+  };
+  title.value = "Pending saved Choice";
+  title.dispatchEvent({ type: "input" });
+  await selectNative("Other sheet", "A1:B3");
+  kind.value = "table";
+  kind.dispatchEvent({ type: "change" });
+  title.value = "Pending new table";
+  title.dispatchEvent({ type: "input" });
+  await selectNative("Sheet1", "E5");
+  expect(pending.children.map((item) => item.textContent)).toEqual([
+    "ช่องกรอก: Choice (choice)",
+    "ตาราง: Other sheet!A1:B3",
+  ]);
+  const selectPending = (label) => {
+    pending.value = pending.children.find((item) =>
+      item.textContent.includes(label)
+    ).value;
+  };
+  selectPending("Other sheet");
+  native.sheets.pop();
+  await click(harness, "กลับไปแก้ไขรายการ");
+  expect(harness.statusElement.textContent).toContain(
+    "กลับไปยังรายการไม่ได้: ตาราง: Other sheet!A1:B3"
+  );
+  expect(native.address).toBe("E5");
+  expect(title.value).toBe("ช่อง E5");
+  const blocked = await save(harness);
+  expect(blocked.error).toContain("Other sheet!A1:B3");
+  await flushPlugin();
+  native.sheets.push("Other sheet");
+  await click(harness, "กลับไปแก้ไขรายการ");
+  expect(native.sheet).toBe("Other sheet");
+  expect(native.address).toBe("A1:B3");
+  expect(kind.value).toBe("table");
+  expect(title.value).toBe("Pending new table");
+  selectPending("Choice (choice)");
+  await click(harness, "กลับไปแก้ไขรายการ");
+  expect(existing.value).toBe(field.id);
+  expect(title.value).toBe("Pending saved Choice");
+  await click(harness, "บันทึกการแก้ไข");
+  const { bindings: applied } = await working(harness);
+  expect(applied.fields[0].label).toBe("Pending saved Choice");
+  selectPending("Other sheet");
+  await click(harness, "ทิ้งการตั้งค่ารายการนี้");
+  await click(harness, "ยืนยันทิ้งการตั้งค่า");
+  const { bindings: retained } = await working(harness);
+  expect(retained.fields[0].label).toBe("Pending saved Choice");
+  expect(pending.parentNode.hidden).toBe(true);
+  expect(
+    harness.messages.findLast(
+      ({ message }) => message.type === "template-panel-pending"
+    )?.message.pending
+  ).toBe(false);
+  const dirtyStates = harness.messages.filter(
+    ({ message }) => message.type === "dirty-state"
+  );
+  expect(dirtyStates.at(-1).message.dirty).toBe(true);
   expect(harness.requests).toHaveLength(0);
 });
 
@@ -229,7 +338,8 @@ test.each(["save-template", "publish"])(
     ).toBe(false);
     expect(
       harness.messages.some(
-        ({ message }) => message.type === "dirty-state" && message.dirty
+        ({ message }) =>
+          message.type === "template-panel-pending" && message.pending
       )
     ).toBe(true);
   }

@@ -91,6 +91,12 @@ test("configures the selected field with exact schema pointers and policy", asyn
 
   harness.element("field-apply-pointer").dispatchEvent({ type: "click" });
   await flushPlugin();
+  expect(
+    harness.messages.some(
+      ({ message }) =>
+        message.type === "template-panel-pending" && message.pending
+    )
+  ).toBe(false);
   const required = harness.element("field-required");
   required.checked = true;
   required.dispatchEvent({ target: required, type: "change" });
@@ -246,4 +252,137 @@ test("retries persisted field rules when bridge acknowledgement is delayed", asy
   await flushPlugin();
   expect(harness.requests).toHaveLength(1);
   expect(harness.requests[0]?.url).toContain("/field-rules");
+});
+
+test("keeps Word policy edits on their native control until applied or discarded", async () => {
+  const saved = {
+    prefillPointer: null,
+    prefillPolicy: "editable",
+    required: false,
+    tag: "same-tag",
+  };
+  const harness = createHarness({
+    action: "template-edit",
+    capabilityResponses: Array.from({ length: 8 }, () => "field-capability"),
+    responses: [
+      ...Array.from({ length: 3 }, () => ({ rules: [saved] })),
+      { body: { error: "unavailable" }, httpStatus: 503 },
+      {
+        rule: {
+          ...saved,
+          prefillPolicy: "lock-when-available",
+          required: true,
+        },
+      },
+    ],
+    selection: selectedControl("same-tag", "text", "control-1"),
+  });
+  acknowledgeBridge(harness);
+  await flushPlugin();
+
+  const required = harness.element("field-required");
+  const policy = harness.element("field-prefill-policy");
+  const form = harness.element("field-policy-form");
+  const pending = () =>
+    harness.messages.findLast(
+      ({ message }) => message.type === "template-panel-pending"
+    )?.message.pending;
+  const select = async (id) => {
+    harness.setSelection(selectedControl("same-tag", "text", id));
+    harness.emitEditorEvent("onTargetPositionChanged");
+    await flushPlugin();
+  };
+
+  required.checked = true;
+  required.dispatchEvent({ type: "change" });
+  policy.value = "lock-when-available";
+  policy.dispatchEvent({ type: "change" });
+  expect(pending()).toBe(true);
+  await select("control-2");
+  expect(required.checked).toBe(false);
+  expect(policy.value).toBe("editable");
+  expect(
+    form.children.find((child) => child.id === "field-policy-pending").hidden
+  ).toBe(false);
+  for (const action of ["save-template", "publish"]) {
+    await expect(
+      harness.window.FormBridge.runAction(action)
+    ).resolves.toMatchObject({ ok: false });
+  }
+  expect(harness.requests.map(({ method }) => method)).toEqual(["GET", "GET"]);
+
+  await select("control-1");
+  expect(required.checked).toBe(true);
+  expect(policy.value).toBe("lock-when-available");
+  form.dispatchEvent({ type: "submit" });
+  await flushPlugin();
+  expect(pending()).toBe(true);
+  expect(required.checked).toBe(true);
+  form.dispatchEvent({ type: "submit" });
+  await flushPlugin();
+  expect(JSON.parse(harness.requests.at(-1).body)).toMatchObject({
+    prefillPolicy: "lock-when-available",
+    required: true,
+    tag: "same-tag",
+  });
+  expect(pending()).toBe(false);
+
+  required.checked = false;
+  required.dispatchEvent({ type: "change" });
+  expect(pending()).toBe(true);
+  form.children.find((child) => child.id === "field-policy-discard").click();
+  expect(required.checked).toBe(true);
+  expect(pending()).toBe(false);
+  expect(harness.requests.map(({ method }) => method)).toEqual([
+    "GET",
+    "GET",
+    "GET",
+    "PATCH",
+    "PATCH",
+  ]);
+});
+
+test("refreshes untouched saved Word settings without replacing edits after a live Tag change", async () => {
+  const initialRule = {
+    prefillPointer: null,
+    prefillPolicy: "editable",
+    required: false,
+    tag: "title",
+  };
+  const harness = createHarness({
+    action: "template-edit",
+    capabilityResponses: ["field-capability", "field-capability"],
+    responses: [
+      { rules: [initialRule] },
+      { rules: [{ ...initialRule, prefillPolicy: "lock-when-available" }] },
+    ],
+    selection: selectedControl("title", "text", "control-1"),
+  });
+  acknowledgeBridge(harness);
+  await flushPlugin();
+
+  const required = harness.element("field-required");
+  required.checked = true;
+  required.dispatchEvent({ type: "change" });
+  await expect(
+    harness.window.FormBridge.applySchemaPointer("/project/name")
+  ).resolves.toMatchObject({ ok: true });
+  await harness.window.FormBridge.getFieldRules();
+
+  expect(harness.element("field-selection-tag").textContent).toBe(
+    "/project/name"
+  );
+  expect(required.checked).toBe(true);
+  expect(harness.element("field-prefill-policy").value).toBe(
+    "lock-when-available"
+  );
+  harness
+    .element("field-policy-form")
+    .children.find((child) => child.id === "field-policy-discard")
+    .click();
+  expect(harness.element("field-selection-tag").textContent).toBe(
+    "/project/name"
+  );
+  expect(required.checked).toBe(false);
+  expect(harness.requests.map(({ method }) => method)).toEqual(["GET", "GET"]);
 });

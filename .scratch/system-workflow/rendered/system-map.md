@@ -1,5 +1,7 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
+ทบทวนการกู้รายการค้างของ Admin วันที่ 2 ธันวาคม 2026 บน `fix/admin-authoring-recovery` จากฐาน `22798a9` ดู §§05, 08 และ [สเปกและผลตรวจตามตั๋ว](../admin-authoring-recovery/spec.md) ขอบเขตไม่เปลี่ยน Published Template, Response หรือการอัปโหลดไฟล์ และยังไม่ยืนยันต้นเหตุที่หัวข้อเอกสารไม่ขึ้นตอนเปิดครั้งแรกในบางครั้ง
+
 ทบทวน merge วันที่ 20 พฤศจิกายน 2026 จาก `main` ฐาน `666c91e4cc` และ integration `b1d7806cd9`: รักษาการเลือกแก้หรือลบเฉพาะ Submission ร่วมกับ ECM/XLSX safety fences. ดู §§09, 10 และ 20. การตรวจ integration ใช้ PostgreSQL และ object storage แยก พร้อม ECM จำลอง ไม่ทดสอบ provider จริงหรือ Production.
 
 ทบทวน Excel lifecycle วันที่ 20 พฤศจิกายน 2026 บน `fix/xlsx-workbook-consistency` ที่ `fb4fc7daad` เทียบฐาน `ba895614f1`: Admin Apply เก็บ Rules ใน editor; Save/Publish ใช้ checkpoint เดียวเพื่อ commit Rules และ workbook ที่ตรงกันหรือคงฉบับที่บันทึกไว้ทั้งคู่. Draft ที่ binding หายต้องยืนยันการผูกใหม่หรือนำ Rule ออกก่อน Duplicate/Publish. Saved viewer/export ใช้ artifact ของ Draft หรือ Revision ที่เลือก ไม่อ่าน working copy; การทิ้ง Draft ของ User ไม่ลบประวัติที่เคยส่ง. User และ Correction ตรวจ cell/link ตาม physical row และ receipt ก่อน commit; การเปลี่ยน project ภายในไม่ย้ายไฟล์โดยไม่สั่ง Save. ดู §§05, 06, 09, 10 และ [หลักฐานตามตั๋ว](../excel-workbook-consistency-audit/spec.md); runtime ที่ไม่ได้ตรวจและผลจาก DCM จริงแยกออกจากผล sandbox.
@@ -140,7 +142,7 @@ Admin กรอกแบบฟอร์มในฐานะเจ้าขอ�
 | `/dashboard`, User และ Admin ที่เปิดเข้ามา | แสดงสถานะล่าสุดของ Response ที่ตนเป็นเจ้าของ | ร่างเปิดกรอกต่อ ผล submitted เปิดใบรับ ผู้ที่เคยส่งเปิดประวัติทั้งหมดได้ รวมเมื่อกลับมาเป็นร่าง มีปุ่มทิ้งร่างตามภาพ 10 |
 | `/admin`, Admin | ค้นหา แบ่งหน้า กรองชนิดไฟล์และสถานะ ดูจำนวนร่างและ Submission | สร้างฟอร์ม เปิดรายละเอียด หรือลบร่างที่ยังไม่เคยเผยแพร่และไม่มี Response |
 | `/admin/forms/new`, Admin | เลือก DOCX หรือ XLSX และใส่ชื่อกับคำอธิบาย | DOCX เริ่มเปล่าหรืออัปโหลดได้ XLSX เริ่มจาก workbook เปล่า สร้างแล้วไปหน้า editor |
-| `/admin/forms/:formId`, Admin | ออกแบบต้นแบบ ตั้งค่าฟิลด์ บันทึก เผยแพร่ คัดลอกลิงก์ | หลังเผยแพร่เปลี่ยนชื่อและคำอธิบายได้ มีลิงก์ประวัติการส่งของทุกคน เปลี่ยนโครงสร้างด้วย Duplicate เป็น Form ใหม่ เก็บถาวรหรือเปิดกลับได้ |
+| `/admin/forms/:formId`, Admin | ออกแบบต้นแบบ ตั้งค่าฟิลด์ บันทึก เผยแพร่ คัดลอกลิงก์ | มีรายการตั้งค่า Excel ที่ค้าง และคำเตือนก่อนออกเมื่อยังมีงานไม่บันทึก หลังเผยแพร่เปลี่ยนชื่อและคำอธิบายได้ มีลิงก์ประวัติการส่งของทุกคน เปลี่ยนโครงสร้างด้วย Duplicate เป็น Form ใหม่ เก็บถาวรหรือเปิดกลับได้ |
 | `/admin/forms/:formId/submissions`, Admin | ดู Submission ทุกครั้งของฟอร์มนั้น | เปิดรายละเอียด แก้ด้วย Correction หรือลบเฉพาะ `submissionId` ที่เลือก ประวัตินี้แยกจากสถานะปัจจุบันของ Response |
 | `/admin/forms/:formId/submissions/:submissionId`, Admin | อ่านข้อมูลและประวัติ Correction ของ Submission ที่เลือก | สลับ revision และดาวน์โหลด DOCX หรือ XLSX ตามชนิดฟอร์ม รวม PDF |
 | `/admin/results`, Admin และ Viewer | ค้นหาสถานะปัจจุบันของ Response ทั้งระบบ | กรอง Form, ผู้ใช้, จังหวัด, เดือน, ปีงบประมาณ, สถานะ, Correction และช่วงเวลา แล้วเปิดรายละเอียด |
@@ -207,6 +209,8 @@ Session มีอายุ 1 ชั่วโมงและไม่ refresh อ
 
 DOCX อัปโหลดได้ไม่เกิน 25 MiB ใช้ content controls ที่มี Tag เป็น key ส่วน Title/Alias เป็นชื่อที่แสดง ถ้าไม่มี Title ใช้ Tag แทน แผง Form Bridge ตั้ง required, Prefill pointer และ policy ได้
 
+การแก้ **บังคับกรอก** หรือ Prefill ในแผง Word ยังไม่บันทึกนโยบาย เมื่อสลับ Field ระบบคงค่าของ content control เดิมไว้จนกดบันทึกหรือทิ้งในแผง การบันทึกแบบร่างและเผยแพร่ของ Form จะหยุดถ้ายังมีนโยบายค้าง การสลับ Field ไม่เปลี่ยน Tag และไม่บันทึกค่าของ Field อื่น
+
 XLSX ไม่รับนำเข้าต้นแบบ ใช้ native editor จัด workbook แล้วผูกเซลล์หรือ merged cell กับ key ผ่าน named ranges ฟิลด์ร่วมกันอยู่ใน `DraftFieldRule` ก่อนเผยแพร่ และ `ManifestField` หลังเผยแพร่ ไม่สร้างตารางข้อมูล Excel อีกชุด
 
 เมื่อช่วงข้อมูลของตารางใหม่ครอบช่องแนบเดิมที่อยู่เซลล์เดียว ระบบย้ายช่องนั้นเข้าคอลัมน์และบันทึก Template Draft อัตโนมัติ ตารางที่ไม่ได้ย้ายช่องแนบยังใช้ปุ่ม **บันทึกแบบร่าง** เดิม
@@ -214,6 +218,10 @@ XLSX ไม่รับนำเข้าต้นแบบ ใช้ native edi
 การแปลงช่องข้อความเดิมต้องบันทึกหลักฐาน marker และปุ่มตรงตำแหน่งก่อนเปลี่ยน Rules เป็นช่องแนบ. ทั้งรอบตรวจหลักฐานและรอบเปลี่ยน Rules ใช้ commit point เดียวกับ Save; ช่องแนบใหม่ไม่มีขั้นตรวจ marker เก่า.
 
 ใน XLSX การใช้ค่าจากแผงตั้งค่ายังอยู่เฉพาะ editor opening และไม่เปลี่ยน `DraftFieldRule` หรือ workbook ที่บันทึก. Save/Publish ส่งชุดกฎและ snapshot ที่ตรวจร่วมกันเข้า Operation ภายใต้ opening, actor/session, lease และ base revision. เมื่อยืนยัน bytes แล้ว Server commit กฎและ pointer/hash ของ workbook พร้อม revision ใน transaction เดียว. จนถึงจุดนั้น การเปิดใหม่และการอ่านฉบับบันทึกใช้คู่เดิม. ถ้าคำตอบของ Save หาย ให้ตรวจ checkpoint ของคำขอเดิม ไม่ส่งใหม่อัตโนมัติ. ตั้งใจยังไม่ผูกตำแหน่งกับตำแหน่งที่สูญหายเป็นคนละสถานะ.
+
+แผง Excel แสดงตาราง ช่องเดี่ยว และคอลัมน์ที่ยังไม่ได้ยืนยันตามช่วงเดิมหรือชื่อ/Tag ของช่อง ให้กลับไปยังรายการหรือยืนยันทิ้งทีละรายการได้ การทิ้งไม่ย้อนการเปลี่ยนใน workbook ที่ยืนยันไปแล้ว ตัวเลขลำดับคอลัมน์ตอนผูกตารางใหม่ยังอยู่เมื่อเปลี่ยนรายการ ต้องกลับไปช่วงเดิมก่อนใช้เพื่อไม่ผูกผิดช่วง บันทึกแบบร่างและเผยแพร่ไม่ข้ามรายการที่ค้าง
+
+เมื่อ Admin จะออกจากหน้า Form ทั้ง Excel และ Word ให้เลือกอยู่ต่อหรือยืนยันทิ้งการแก้ไขในหน้า งานที่กำลังบันทึกให้รอผลก่อนออก การออกไม่ยกเลิกคำขอเดิมและไม่ล้าง checkpoint เบราว์เซอร์อาจเตือนเมื่อรีเฟรชหรือปิดหน้าต่าง แต่ไม่ได้เก็บการแก้ไขที่ยังไม่บันทึกให้กู้หลังเปิดใหม่
 
 ถ้า Publish สำเร็จแต่คำตอบหาย หน้า Form ที่เผยแพร่แล้วไม่มี editor ให้เปิดใหม่. Admin คนเดิมกู้ผล Operation เดิมได้จาก checkpoint ที่ตรงกัน แม้ session เปลี่ยน; การอ่านนี้ไม่เปิด lease และไม่อนุญาตให้เริ่ม Publish ซ้ำ. ผลที่ตรวจไม่ครบยังคงสถานะไม่ทราบผล.
 
@@ -225,7 +233,7 @@ Save Template ไม่ใช่ Publish เมื่อ Publish สำเร็
 
 Archive ปิดเริ่ม Response สำหรับผู้ที่ยังไม่มี Response แต่ผู้ที่มี Response ของฟอร์มนั้นแล้วผ่านเงื่อนไขเปิดต่อได้ จึงไม่ใช่การลบหรือปิดอ่านประวัติทั้งหมด
 
-อ้างอิง [form catalog routes](../../apps/server/src/routes/form-catalog.ts#L64), [authoring routes](../../apps/server/src/routes/form-authoring.ts#L109), [completePublishOperation](../../apps/server/src/operations/template-completion.ts#L270) และ [หน้าแก้ Form](../../apps/web/src/routes/admin/forms/$formId/index.tsx#L148)
+อ้างอิง [form catalog routes](../../apps/server/src/routes/form-catalog.ts#L64), [authoring routes](../../apps/server/src/routes/form-authoring.ts#L109), [completePublishOperation](../../apps/server/src/operations/template-completion.ts#L270), [หน้าแก้ Form](../../apps/web/src/routes/admin/forms/$formId/index.tsx#L150), [แผง Excel](../../apps/onlyoffice-plugin/src/spreadsheet.js#L1451) และ [กฎ Word Field](../../apps/onlyoffice-plugin/src/fields.js#L20)
 
 ## 06 User เริ่มกรอก บันทึก ส่ง และกรอกครั้งถัดไป
 
@@ -296,6 +304,8 @@ Production จะเปิดความสามารถนี้เมื่
 การเปลี่ยน Field/column เดิมจาก ordinary เป็น attachment ต้องเป็นคำสั่ง Admin ใน Template Draft และตรวจ canonical XLSX ที่บันทึกแล้วด้วย saved-button proof เดียวกัน โดยใช้ binding/Tag/ตำแหน่งก่อน PATCH ไม่เดาจาก `attachment_N`, label หรือ URL หากไม่มี marker/OLE ตรงกัน มี mapping ขัดแย้ง หรือ rules ปัจจุบันไม่ตรงต้นแบบที่บันทึก ให้หยุดโดยไม่เปลี่ยน revision/ข้อมูล และให้ Admin บันทึกต้นแบบเดิมให้สำเร็จก่อนตั้งค่าใหม่ การ rename Tag ใน PATCH ที่มีหลักฐานเดิมถูกต้องยังใช้ machinery เดิมและคง stable binding/placement
 
 การเพิ่มช่องเปิด external popup เดิมผ่าน ONLYOFFICE `ShowInputHelper` ก่อนสร้าง Field/ปุ่ม แล้วโหลด numeric categories และ Storage Templates ใหม่ เลือกหมวดก่อนแล้วเลือก template ของหมวดนั้น หมวดไม่มี template ไม่เป็น option เปลี่ยนหมวดล้าง template เดิม Confirm ปิดระหว่าง loading/error/empty และจนทั้งคู่ valid Cancel/Escape ไม่เปลี่ยน Field/ปุ่มและคืน focus ตาม machinery เดิม Confirm จึงสร้าง `attachment_N` หรือใช้ช่อง/column เดิม การแปลง ordinary mapping บันทึกปุ่มเดิมเพื่อตรวจ canonical proof แล้ว PATCH config และบันทึกต้นแบบอีกครั้ง ล็อก authoring ตลอด multi-step save; lease/revision, dirty/navigation guards และ native proof เดิมยังใช้ทั้งหมด ไม่เริ่ม upload
+
+ถ้าหน้าต่างเลือกหมวดยังเปิดไม่ได้ใน editor ที่รองรับ ให้กดปุ่มเดิมเพื่อลองเปิดอีกครั้งโดยไม่รีเฟรช ถ้าหน้าต่างเปิดแล้วแต่โหลดหัวข้อไม่ได้ ให้กด **ลองใหม่** ในหน้าต่างนั้น ทั้งสองทางไม่บันทึก Field หรือปุ่มก่อนยืนยัน Editor จาก config เก่าที่ไม่รองรับยังต้องเปิดตัวแก้ไขใหม่หลังเก็บงาน
 
 ช่องแนบแสดงชื่อ Storage Template ที่บันทึกพร้อม **เปลี่ยนหมวด** เปิด popup เดียวกัน การเปลี่ยน choice คงปุ่ม/id/Tag/rules ถ้า provider ล่มหรือ mapping ถูก rename/move/delete แสดงชื่อเดิมแยกและไม่เปลี่ยนตาม master Draft PATCH ตรวจเฉพาะ choice ใหม่หรือ tuple ที่เปลี่ยนให้ UUID/category ID/name ตรง local catalog ภายใต้ row lock; choice ใหม่ที่ stale ถูกปฏิเสธโดยไม่ทิ้ง Draft หรือเพิ่ม revision Choice เก่าที่ยัง stale ไม่ขัดขวาง Title/Tag/required edit, การลบ หรือการเลือกใหม่ทีละ Field/column จึงซ่อมหลายช่องได้โดยไม่ทิ้งงาน แต่ publication ยังตรวจ current mapping ครบทุกช่อง ไม่มี template answer Tag และ User เลือกปลายทางไม่ได้
 

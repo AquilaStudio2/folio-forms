@@ -24,6 +24,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
   Link: ({ children }: { children: React.ReactNode }) => (
     <a href="/admin">{children}</a>
   ),
+  useBlocker: () => ({ status: "idle" }),
   useNavigate: () => vi.fn(),
   useParams: () => ({ formId: "form" }),
 }));
@@ -338,6 +339,42 @@ describe("DOCX keeps the original direct authoring flow", () => {
     },
     config: { document: { key: "fresh-document" } },
   };
+
+  it("blocks both Word template actions while a Field policy is unapplied", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/editor-config")) {
+        return Response.json(config);
+      }
+      return Response.json({ editorConfigUrl: "/editor-config", form });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Editor />);
+    await screen.findByTestId("editor");
+    for (const pending of [true, false]) {
+      await act(async () => {
+        await editor.props?.onBridgeMessage?.({
+          bridgeId: "editor",
+          pending,
+          source: "form-bridge",
+          type: "template-panel-pending",
+        });
+      });
+      if (pending) {
+        for (const name of ["บันทึกแบบร่าง", "เผยแพร่"]) {
+          fireEvent.click(screen.getByRole("button", { name }));
+          expect(screen.getByText(/มีการตั้งค่าฟิลด์ Word/u)).toBeVisible();
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      }
+    }
+    fireEvent.click(screen.getByRole("button", { name: "บันทึกแบบร่าง" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/forms\/form\/save$/u),
+        expect.objectContaining({ method: "POST" })
+      )
+    );
+  });
 
   it.each(["save", "publish"])(
     "%s uses fresh config, original body and HTTP polling without a plugin",

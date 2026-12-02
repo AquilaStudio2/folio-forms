@@ -31,6 +31,7 @@ import {
   spreadsheetTableBordersCommand,
   spreadsheetTableRowCountCommand,
   spreadsheetTableSelectedRowCommand,
+  spreadsheetReturnToSelectionCommand,
   spreadsheetValidationCommand,
   spreadsheetCaptureValidationCommand,
   spreadsheetRestoreValidationCommand,
@@ -380,6 +381,9 @@ export function initializeSpreadsheet(options, setStatus) {
     setPanelStatus: setStatus,
     setStatus,
   });
+  if (options.action === ACTIONS.TEMPLATE_EDIT) {
+    bridge.setTemplatePanelPending(false);
+  }
   const prefill = { shouldApplyRuntimePrefill: () => false };
   const operations = createOperations(options, office, prefill, bridge, api, {
     onDraftContinuation: activateUploadPoc,
@@ -418,8 +422,11 @@ export function initializeSpreadsheet(options, setStatus) {
           "การลบปุ่มยังรอบันทึกต้นแบบ กรุณากดบันทึกแบบร่างเพื่อลองอีกครั้งก่อนแก้ไขต่อ"
         );
       }
-      await ensureAuthoringReady();
+      if (pendingRecovery || authoringMismatch) {
+        await ensureAuthoringReady();
+      }
       validatePanelDrafts();
+      await ensureAuthoringReady();
       if (rowChange?.action === "delete" && (await readTableRowCount()) <= 1) {
         throw new Error(minimumRowReason);
       }
@@ -1600,13 +1607,181 @@ export function initializeSpreadsheet(options, setStatus) {
     repairColumns.append(repairLegend);
     panel.append(repairColumns);
     const confirmedColumns = new Map();
-    let repairTableId = null;
+    let displayedRepair = null;
     const diagnostic = document.createElement("p");
     diagnostic.setAttribute("role", "status");
     panel.append(diagnostic);
     const drafts = new Map();
     const draftBaselines = new Map();
-    const pendingDrafts = new Set();
+    const pending = select("รายการตั้งค่าที่ยังไม่ได้ใช้", []);
+    const sameSelection = (left, right) =>
+      left?.sheet === right?.sheet &&
+      left?.address?.replaceAll("$", "") ===
+        right?.address?.replaceAll("$", "");
+    const location = ({ sheet, address }) =>
+      `${sheet}!${address.replaceAll("$", "")}`;
+    const repairTarget = () => {
+      if (!selected || editingKind !== "table" || !canRebind(editing)) {
+        return null;
+      }
+      const { sheet, address } = selected;
+      return {
+        id: editing.id,
+        kind: "repair",
+        label: `${editing.label} (${editing.key}) · ${location(selected)}`,
+        sheet,
+        address,
+        draftKey: JSON.stringify([
+          "repair",
+          editing.id,
+          sheet,
+          address.replaceAll("$", ""),
+        ]),
+      };
+    };
+    const draftLabel = ({ kind: targetKind, label: targetLabel }) =>
+      `${{ field: "ช่องกรอก", table: "ตาราง", column: "คอลัมน์", repair: "ซ่อมตำแหน่งตาราง" }[targetKind]}: ${targetLabel}`;
+    let renderedDrafts = "";
+    const renderPending = () => {
+      const items = [...drafts].map(([target, draft]) => [
+        target,
+        draftLabel(draft.target),
+      ]);
+      const signature = JSON.stringify(items);
+      if (renderedDrafts !== signature) {
+        renderedDrafts = signature;
+        const previous = pending.value;
+        pending.replaceChildren();
+        for (const [value, text] of items) {
+          const item = document.createElement("option");
+          item.value = value;
+          item.textContent = text;
+          pending.append(item);
+        }
+        pending.value = drafts.has(previous) ? previous : items[0]?.[0] || "";
+      }
+      pending.parentNode.hidden = !items.length;
+      returnToDraft.hidden = !items.length;
+      discardDraft.hidden = !items.length;
+      bridge.setTemplatePanelPending(items.length > 0);
+    };
+    let focusAfterAction = null;
+    const returnToDraft = button("กลับไปแก้ไขรายการ", async () => {
+      const targetKey = pending.value;
+      captureDraft();
+      const draft = drafts.get(targetKey);
+      if (!draft) {
+        return;
+      }
+      const target = draft.target;
+      const entry =
+        target.id &&
+        entries.find(
+          ([entryKind, value]) =>
+            value.id === target.id &&
+            entryKind === (target.kind === "repair" ? "table" : target.kind)
+        );
+      const error = `กลับไปยังรายการไม่ได้: ${draftLabel(target)} การตั้งค่ายังอยู่`;
+      if (target.id && !entry) {
+        throw new Error(error);
+      }
+      if (target.sheet) {
+        try {
+          // Finish any shared read before issuing a command with its own callback.
+          await selectionRead?.catch(() => {});
+          window.Asc.scope.folioSpreadsheetReturnTarget = target;
+          if (
+            (await office.callCommandResult(
+              spreadsheetReturnToSelectionCommand
+            )) !== true
+          ) {
+            throw new Error(error);
+          }
+          const current = await selection();
+          if (!sameSelection(current, target)) {
+            throw new Error(error);
+          }
+          selected = current;
+        } catch {
+          throw new Error(error);
+        } finally {
+          delete window.Asc.scope.folioSpreadsheetReturnTarget;
+        }
+      }
+      loadEntry(entry);
+      focusAfterAction =
+        target.kind === "repair"
+          ? confirmedColumns.values().next().value || existing
+          : caption;
+    });
+    let discardTarget = null;
+    const discardPrompt = document.createElement("p");
+    discardPrompt.id = "spreadsheet-discard-draft-help";
+    discardPrompt.setAttribute("role", "status");
+    panel.append(discardPrompt);
+    const closeDiscard = () => {
+      discardTarget = null;
+      discardPrompt.hidden = true;
+      confirmDiscard.hidden = true;
+      cancelDiscard.hidden = true;
+    };
+    const discardDraft = button("ทิ้งการตั้งค่ารายการนี้", () => {
+      const target = pending.value;
+      captureDraft();
+      const draft = drafts.get(target);
+      if (!draft) {
+        return;
+      }
+      discardTarget = target;
+      discardPrompt.textContent = `ทิ้งการตั้งค่าที่ยังไม่ได้ใช้: ${draftLabel(draft.target)}?`;
+      discardPrompt.hidden = false;
+      confirmDiscard.hidden = false;
+      cancelDiscard.hidden = false;
+      focusAfterAction = cancelDiscard;
+    });
+    const confirmDiscard = button("ยืนยันทิ้งการตั้งค่า", () => {
+      const target = discardTarget;
+      closeDiscard();
+      captureDraft();
+      if (!drafts.has(target)) {
+        return;
+      }
+      drafts.delete(target);
+      if (target === draftKey()) {
+        loadEntry(editing ? [editingKind, editing] : null);
+      } else if (target === displayedRepair?.draftKey) {
+        displayedRepair = null;
+        updateControls();
+      }
+      renderPending();
+      focusAfterAction = drafts.size ? pending : existing;
+    });
+    const cancelDiscard = button("เก็บการตั้งค่าไว้", () => {
+      closeDiscard();
+      focusAfterAction = discardDraft;
+    });
+    confirmDiscard.setAttribute("aria-describedby", discardPrompt.id);
+    cancelDiscard.setAttribute("aria-describedby", discardPrompt.id);
+    closeDiscard();
+    returnToDraft.className = "secondary-action";
+    discardDraft.className = "secondary-action";
+    const captureRepair = () => {
+      if (!displayedRepair) {
+        return;
+      }
+      const orders = [...confirmedColumns].map(([columnId, position]) => [
+        columnId,
+        position.value,
+      ]);
+      if (orders.some(([, order]) => order !== "")) {
+        drafts.set(displayedRepair.draftKey, {
+          target: displayedRepair,
+          orders,
+        });
+      } else {
+        drafts.delete(displayedRepair.draftKey);
+      }
+    };
     const panelDraft = () => ({
       kind: kind.value,
       caption: caption.value,
@@ -1621,28 +1796,46 @@ export function initializeSpreadsheet(options, setStatus) {
     });
     const draftKey = () => {
       if (editing) {
-        return `${kind.value}:${editing.id}`;
+        return `${editingKind}:${editing.id}`;
       }
-      return selected ? `${selected.sheet}!${selected.address}` : null;
+      return selected
+        ? JSON.stringify([
+            "selection",
+            selected.sheet,
+            selected.address.replaceAll("$", ""),
+          ])
+        : null;
     };
     const captureDraft = () => {
+      captureRepair();
       const target = draftKey();
       if (!target) {
+        renderPending();
         return;
       }
       const draft = panelDraft();
       if (sameValue(draft, draftBaselines.get(target))) {
         // Pristine defaults are not drafts: their generated key can change after a metadata refresh.
         drafts.delete(target);
-        pendingDrafts.delete(target);
       } else {
         drafts.set(target, {
+          target: editing
+            ? {
+                id: editing.id,
+                kind: editingKind,
+                label: `${editing.label} (${editing.key})`,
+              }
+            : {
+                kind: kind.value,
+                label: location(selected),
+                sheet: selected.sheet,
+                address: selected.address,
+              },
           ...draft,
           optionEditor: optionsField.getEditorState(),
         });
-        pendingDrafts.add(target);
-        bridge.setDirtyState(true);
       }
+      renderPending();
     };
     panelChanged = captureDraft;
     for (const control of [
@@ -1659,11 +1852,17 @@ export function initializeSpreadsheet(options, setStatus) {
     }
     validatePanelDrafts = (savingDraftKey = null) => {
       captureDraft();
-      if ([...pendingDrafts].some((target) => target !== savingDraftKey)) {
+      const competing = [...drafts].filter(
+        ([target]) => target !== savingDraftKey
+      );
+      if (competing.length) {
+        const targets = competing
+          .map(([, draft]) => draftLabel(draft.target))
+          .join(" · ");
         throw new Error(
           savingDraftKey
-            ? "มีการตั้งค่าช่องอื่นที่ยังไม่ได้บันทึก กรุณาเลือกช่องนั้นแล้วกด บันทึกการแก้ไข หรือ เพิ่มช่องจากช่วงที่เลือก ก่อนบันทึกช่องนี้"
-            : "มีการตั้งค่าช่องที่ยังไม่ได้บันทึก กรุณากด บันทึกการแก้ไข หรือ เพิ่มช่องจากช่วงที่เลือก ในแผงตั้งค่าฟิลด์ก่อนบันทึกแบบร่างหรือเผยแพร่"
+            ? `มีการตั้งค่าอื่นที่ยังไม่ได้นำไปใช้: ${targets} กรุณากลับไปแก้ไขหรือทิ้งรายการในแผงตั้งค่าฟิลด์`
+            : `มีการตั้งค่าที่ยังไม่ได้บันทึกในแผงตั้งค่าฟิลด์: ${targets} กรุณากลับไปยังรายการ แล้วกด บันทึกการแก้ไข, เพิ่มช่องจากช่วงที่เลือก, ผูกตำแหน่งใหม่ หรือทิ้งรายการก่อนบันทึกแบบร่างหรือเผยแพร่`
         );
       }
     };
@@ -1718,16 +1917,21 @@ export function initializeSpreadsheet(options, setStatus) {
       repairAnchor.hidden = !canRebind(editing);
       repairColumns.hidden =
         repairAnchor.hidden || !table || !editing?.columns?.length;
-      if ((repairColumns.hidden ? null : editing.id) !== repairTableId) {
-        repairTableId = repairColumns.hidden ? null : editing.id;
+      const repair = repairTarget();
+      if (repair?.draftKey !== displayedRepair?.draftKey) {
+        displayedRepair = repair;
         repairColumns.replaceChildren(repairLegend);
         confirmedColumns.clear();
-        for (const column of repairTableId ? editing.columns : []) {
+        const orders = new Map(drafts.get(repair?.draftKey)?.orders);
+        for (const column of repair ? editing.columns : []) {
           const columnLabel = document.createElement("label");
           const position = document.createElement("input");
           position.type = "number";
           position.min = "1";
           position.step = "1";
+          position.value = orders.get(column.id) || "";
+          position.addEventListener("input", captureDraft);
+          position.addEventListener("change", captureDraft);
           const columnCaption = document.createElement("span");
           columnCaption.textContent = `${column.label} (${column.key})`;
           columnLabel.append(columnCaption, position);
@@ -1762,6 +1966,7 @@ export function initializeSpreadsheet(options, setStatus) {
       if (missing.length) {
         message.textContent = `มีช่องที่ไม่พบตำแหน่งใน Excel ${missing.length} รายการ: ${missing.join(", ")} เลือกช่วงเซลล์ที่ต้องการ แล้วเลือกช่องเดิมจาก “ช่องที่บันทึกแล้ว” และกด “ผูกตำแหน่งใหม่กับช่วงที่เลือก” (ตารางเลือกเฉพาะแถวข้อมูล ไม่รวมหัวตาราง)`;
       }
+      renderPending();
       refreshRecoveryControls();
     };
     const loadEntry = (entry) => {
@@ -1943,7 +2148,6 @@ export function initializeSpreadsheet(options, setStatus) {
           () => {
             drafts.delete(savedDraftKey);
             draftBaselines.delete(savedDraftKey);
-            pendingDrafts.delete(savedDraftKey);
             selected = current;
             loadEntry(["field", value]);
           }
@@ -2029,6 +2233,9 @@ export function initializeSpreadsheet(options, setStatus) {
         throw new Error("เลือกคอลัมน์จากช่องที่บันทึกแล้ว หรือเลือกเซลล์ในตาราง");
       }
       const current = await selection();
+      if (!editing && !sameSelection(selected, current)) {
+        throw new Error("ช่วงที่เลือกเปลี่ยน กรุณากลับไปยังช่วงเดิมก่อนเพิ่มช่อง");
+      }
       const targetAnchor =
         kind.value === "column" ? bindings?.table?.anchor : editing?.anchor;
       if (
@@ -2291,11 +2498,8 @@ export function initializeSpreadsheet(options, setStatus) {
         async () => {
           const active =
             draftKey() === savedDraftKey || editing?.id === value.id;
-          for (const targetKey of [savedDraftKey, `${savedKind}:${value.id}`]) {
-            drafts.delete(targetKey);
-            draftBaselines.delete(targetKey);
-            pendingDrafts.delete(targetKey);
-          }
+          drafts.delete(savedDraftKey);
+          draftBaselines.delete(savedDraftKey);
           if (active) {
             loadEntry([savedKind, value]);
           }
@@ -2495,13 +2699,11 @@ export function initializeSpreadsheet(options, setStatus) {
           }
           drafts.delete(deletedDraftKey);
           draftBaselines.delete(deletedDraftKey);
-          pendingDrafts.delete(deletedDraftKey);
           if (deletedKind === "table") {
             for (const column of current.columns) {
               const columnKey = `column:${column.id}`;
               drafts.delete(columnKey);
               draftBaselines.delete(columnKey);
-              pendingDrafts.delete(columnKey);
             }
           }
           if (editing?.id === current.id) {
@@ -2567,8 +2769,12 @@ export function initializeSpreadsheet(options, setStatus) {
       if (!canRebind(editing)) {
         return;
       }
-      validatePanelDrafts();
+      const repairKey = displayedRepair?.draftKey;
+      validatePanelDrafts(repairKey);
       const current = await selection();
+      if (!sameSelection(selected, current)) {
+        throw new Error("ช่วงที่เลือกเปลี่ยน กรุณากลับไปยังช่วงเดิมก่อนผูกตำแหน่ง");
+      }
       const value = { ...editing };
       delete value.unbound;
       if (editingKind === "table") {
@@ -2608,6 +2814,9 @@ export function initializeSpreadsheet(options, setStatus) {
         { action: "upsert", kind: editingKind, value, repair: true },
         target,
         async () => {
+          if (!sameSelection(current, await selection())) {
+            throw new Error("ช่วงที่เลือกเปลี่ยน กรุณากลับไปยังช่วงเดิมก่อนผูกตำแหน่ง");
+          }
           await anchor(value.anchor, current, true);
           if (editingKind === "table") {
             await synchronizeColumns(true, value, true);
@@ -2646,6 +2855,7 @@ export function initializeSpreadsheet(options, setStatus) {
             }
           }
           if (editingKind === "table") {
+            drafts.delete(repairKey);
             initializationError = null;
           }
           loadEntry([editingKind, value]);
@@ -2776,6 +2986,8 @@ export function initializeSpreadsheet(options, setStatus) {
     refreshAfterAction = async () => {
       updateControls();
       await refreshSelection();
+      focusAfterAction?.focus();
+      focusAfterAction = null;
     };
     window.Asc.plugin.attachEditorEvent?.("onTargetPositionChanged", () => {
       void refreshSelection();

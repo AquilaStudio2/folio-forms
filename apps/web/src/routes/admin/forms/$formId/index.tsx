@@ -3,6 +3,7 @@
 import {
   createFileRoute,
   Link,
+  useBlocker,
   useNavigate,
   useParams,
 } from "@tanstack/react-router";
@@ -172,6 +173,7 @@ const FormEditorRoute = () => {
   const [editorRevision, setEditorRevision] = useState(0);
   const [commandReady, setCommandReady] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
+  const [templatePanelPending, setTemplatePanelPending] = useState(false);
   const [editorDraftUnresolved, setEditorDraftUnresolved] = useState(false);
   const [saveRequest, setSaveRequest] = useState(0);
   const [saveAction, setSaveAction] = useState<"save-template" | "publish">(
@@ -182,21 +184,41 @@ const FormEditorRoute = () => {
   const metadataGuardRef = useRef(false);
   const feedbackRef = useRef<HTMLDivElement>(null);
   const restorePublishFocusRef = useRef(false);
-  useReauthenticationGuard(
+  const exitDialogRef = useRef<HTMLDialogElement>(null);
+  const operationBusy =
+    operationStatus === "pending" || operationStatus === "processing";
+  const authoringBusy = busy !== null || operationBusy;
+  const hasLocalChanges =
     editorDirty ||
-      editorDraftUnresolved ||
-      busy !== null ||
-      metadataBusy !== null ||
-      operationStatus === "pending" ||
-      operationStatus === "processing" ||
-      Boolean(
-        form && (title !== form.title || description !== form.description)
-      ),
-    () => {
-      setError("กรุณาบันทึกการเปลี่ยนแปลงและรอให้บันทึกสำเร็จก่อนเปลี่ยนเซสชัน");
-      setNotice(null);
+    templatePanelPending ||
+    Boolean(form && (title !== form.title || description !== form.description));
+  const shouldWarnBeforeExit =
+    hasLocalChanges ||
+    authoringBusy ||
+    metadataBusy !== null ||
+    editorDraftUnresolved;
+  const exitBlocker = useBlocker({
+    disabled: !shouldWarnBeforeExit,
+    enableBeforeUnload: shouldWarnBeforeExit,
+    shouldBlockFn: () =>
+      hasLocalChanges ||
+      authoringBusy ||
+      metadataGuardRef.current ||
+      editorDraftUnresolved,
+    withResolver: true,
+  });
+  useEffect(() => {
+    const dialog = exitDialogRef.current;
+    if (exitBlocker.status === "blocked" && dialog && !dialog.open) {
+      dialog.showModal();
+    } else if (exitBlocker.status === "idle" && dialog?.open) {
+      dialog.close();
     }
-  );
+  }, [exitBlocker.status]);
+  useReauthenticationGuard(shouldWarnBeforeExit, () => {
+    setError("กรุณาบันทึกการเปลี่ยนแปลงและรอให้บันทึกสำเร็จก่อนเปลี่ยนเซสชัน");
+    setNotice(null);
+  });
   useEffect(() => {
     if (!publishPrompt) {
       if (restorePublishFocusRef.current) {
@@ -234,6 +256,7 @@ const FormEditorRoute = () => {
     setMetadataBusy(null);
     setEditorState("loading");
     setEditorDirty(false);
+    setTemplatePanelPending(false);
     // A new editor must not replay a command issued for the previous form.
     setSaveRequest(0);
 
@@ -314,11 +337,11 @@ const FormEditorRoute = () => {
   }
 
   const canEditTemplate = loadedForm.status === "draft";
+  const wordFieldPolicyPending =
+    loadedForm.documentKind === "docx" && templatePanelPending;
   const shareUrl = `${window.location.origin}/forms/${publicId}/fill`;
   const { activeDraftCount } = loadedForm;
   const { editorConfigUrl } = loadedForm;
-  const operationBusy =
-    operationStatus === "pending" || operationStatus === "processing";
   const canAct =
     canEditTemplate &&
     editorState === "ready" &&
@@ -356,6 +379,13 @@ const FormEditorRoute = () => {
   };
   const perform = async (action: "save" | "publish") => {
     if (!canAct || busyGuardRef.current || !editorConfigUrl) {
+      return;
+    }
+    if (wordFieldPolicyPending) {
+      setError(
+        "มีการตั้งค่าฟิลด์ Word ที่ยังไม่ได้บันทึก กรุณาบันทึกหรือทิ้งการตั้งค่าในแผงฟิลด์ก่อนบันทึกแบบร่างหรือเผยแพร่"
+      );
+      setNotice(null);
       return;
     }
     busyGuardRef.current = true;
@@ -424,7 +454,11 @@ const FormEditorRoute = () => {
     if (!canAct || busyGuardRef.current) {
       return;
     }
-    if (action === "publish" && activeDraftCount > 0) {
+    if (
+      action === "publish" &&
+      activeDraftCount > 0 &&
+      !wordFieldPolicyPending
+    ) {
       setPublishPrompt(true);
       return;
     }
@@ -568,6 +602,8 @@ const FormEditorRoute = () => {
         `/api/admin/forms/${publicId}/duplicate`,
         {}
       );
+      // The copy is now stored. Block only if the original still has local work.
+      metadataGuardRef.current = false;
       navigate({
         params: { formId: payload.form.publicId },
         to: "/admin/forms/$formId",
@@ -586,6 +622,12 @@ const FormEditorRoute = () => {
   };
 
   const handleEditorBridgeMessage = async (message: EditorBridgeMessage) => {
+    if (message.type === "template-panel-pending") {
+      if (canEditTemplate) {
+        setTemplatePanelPending(message.pending);
+      }
+      return;
+    }
     if (
       message.type !== "operation" ||
       (message.action !== "save-template" && message.action !== "publish")
@@ -671,9 +713,54 @@ const FormEditorRoute = () => {
   const draftActionLabel = editorDraftUnresolved
     ? "ตรวจผลรอบเดิม"
     : "บันทึกแบบร่าง";
+  const exitBusy = authoringBusy || metadataBusy !== null;
+  let exitDescription =
+    "การออกจะทิ้งเฉพาะการแก้ไขที่ยังไม่บันทึกในหน้านี้ ฉบับที่บันทึกแล้วจะไม่เปลี่ยน";
+  if (exitBusy) {
+    exitDescription = "กำลังบันทึกหรือเปลี่ยนแปลงข้อมูล กรุณารอผลก่อนออกจากหน้านี้";
+  } else if (editorDraftUnresolved) {
+    exitDescription =
+      "ยังยืนยันผลคำขอเดิมไม่ได้ การออกไม่ยกเลิกคำขอเดิม การแก้ไขที่ยังไม่บันทึกในหน้านี้จะหาย";
+  }
 
   return (
     <div>
+      <dialog
+        ref={exitDialogRef}
+        aria-labelledby="admin-authoring-exit-title"
+        aria-describedby="admin-authoring-exit-description"
+        className="m-auto w-full max-w-lg rounded-[var(--radius)] border border-[var(--line)] bg-[var(--paper)] p-6 text-[var(--ink)] shadow-xl backdrop:bg-black/35"
+        onCancel={(event) => {
+          event.preventDefault();
+          exitBlocker.reset?.();
+        }}
+      >
+        <h2 id="admin-authoring-exit-title" className="text-lg font-semibold">
+          มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก
+        </h2>
+        <p
+          id="admin-authoring-exit-description"
+          className="mt-2 text-sm text-[var(--ink-soft)]"
+        >
+          {exitDescription}
+        </p>
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
+          <Button
+            autoFocus
+            variant="secondary"
+            onClick={() => exitBlocker.reset?.()}
+          >
+            อยู่หน้านี้ต่อ
+          </Button>
+          <Button
+            disabled={exitBusy}
+            variant="danger"
+            onClick={() => exitBlocker.proceed?.()}
+          >
+            ทิ้งการเปลี่ยนแปลงและออก
+          </Button>
+        </div>
+      </dialog>
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
         <button
           className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink-soft)] hover:text-[var(--ink)]"

@@ -462,13 +462,13 @@ test.each(["field", "table", "unfinished table"])(
       native.address = "B9";
       await click(harness, "ผูกตำแหน่งใหม่กับช่วงที่เลือก");
       expect(harness.spreadsheetNames.has("missing")).toBe(false);
-      expect(harness.statusElement.textContent).toContain("ระบุลำดับคอลัมน์");
+      expect(harness.statusElement.textContent).toContain("ช่วงที่เลือกเปลี่ยน");
       native.address = "B9:C12";
       await harness.window.FormBridge.refreshSelection();
       existing.value = missing.id;
       existing.dispatchEvent({ type: "change" });
-      control(harness, "หนึ่ง (first)").value = "1";
-      control(harness, "สอง (second)").value = "2";
+      expect(control(harness, "หนึ่ง (first)").value).toBe("1");
+      expect(control(harness, "สอง (second)").value).toBe("2");
     }
     await click(harness, "ผูกตำแหน่งใหม่กับช่วงที่เลือก");
     expect(harness.statusElement.textContent).toContain("ผูกตำแหน่งใหม่แล้ว");
@@ -789,14 +789,14 @@ test("repeated native init refreshes selection without rebuilding the panel and 
   await flushPlugin();
   expect(control(harness, "Title · ชื่อช่อง").value).toBe("ช่อง A1");
   expect(control(harness, "Tag · รหัสช่อง").value).toBe("field_1");
-  const count = descendants(harness.body).length;
-  control(harness, "Title · ชื่อช่อง").value = "Unsaved first field";
+  const title = control(harness, "Title · ชื่อช่อง");
+  title.value = "Unsaved first field";
   control(harness, "Tag · รหัสช่อง").value = "first_field";
   native.address = "B2";
   harness.window.Asc.plugin.init();
   await flushPlugin();
   expect(control(harness, "Title · ชื่อช่อง").value).toBe("ช่อง B2");
-  expect(descendants(harness.body).length).toBe(count);
+  expect(control(harness, "Title · ชื่อช่อง")).toBe(title);
   native.address = "A1";
   harness.window.Asc.plugin.init();
   await flushPlugin();

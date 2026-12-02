@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `5bb2cb06cd6b70d5504a65c5447079ea6ad83810`
+Commit: `22798a9c5e23861e5c6fe1d3246226b1e6af8efc`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -12,7 +12,7 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | --- | --- |
 | `__root` | `apps/web/src/routes/__root.tsx:1` |
 | `/admin/audit` | `apps/web/src/routes/admin/audit.tsx:330` |
-| `/admin/forms/$formId/` | `apps/web/src/routes/admin/forms/$formId/index.tsx:905` |
+| `/admin/forms/$formId/` | `apps/web/src/routes/admin/forms/$formId/index.tsx:992` |
 | `/admin/forms/$formId/submissions/$submissionId` | `apps/web/src/routes/admin/forms/$formId/submissions/$submissionId.tsx:278` |
 | `/admin/forms/$formId/submissions/` | `apps/web/src/routes/admin/forms/$formId/submissions/index.tsx:305` |
 | `/admin/forms/$formId/submissions` | `apps/web/src/routes/admin/forms/$formId/submissions.tsx:6` |
@@ -21,7 +21,7 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | `/admin/` | `apps/web/src/routes/admin/index.tsx:5` |
 | `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:304` |
 | `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:607` |
-| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:813` |
+| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:849` |
 | `/admin/results` | `apps/web/src/routes/admin/results.tsx:5` |
 | `/admin/storage-templates` | `apps/web/src/routes/admin/storage-templates.tsx:478` |
 | `/admin/users` | `apps/web/src/routes/admin/users.tsx:749` |

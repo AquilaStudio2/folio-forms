@@ -23,6 +23,7 @@ import {
   parseDirtyStateMessage,
   parseFieldSelectionMessage,
   parseOperationMessage,
+  parseTemplatePanelPendingMessage,
   recordOrEmpty,
 } from "@/features/onlyoffice/editor-protocol";
 import type {
@@ -1380,6 +1381,14 @@ export const OnlyOfficeEditor = ({
       const fieldSelection = parseFieldSelectionMessage(data, bridgeId);
       if (fieldSelection) {
         onBridgeMessageRef.current?.(fieldSelection);
+        return;
+      }
+      const templatePanelPending = parseTemplatePanelPendingMessage(
+        data,
+        bridgeId
+      );
+      if (templatePanelPending) {
+        onBridgeMessageRef.current?.(templatePanelPending);
         return;
       }
       const dirtyMessage = parseDirtyStateMessage(data, bridgeId);

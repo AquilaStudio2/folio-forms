@@ -3,7 +3,10 @@ import { createApi } from "./api.js";
 import { createBridge } from "./bridge.js";
 import { ACTIONS, BUTTON_IDS } from "./constants.js";
 import { createDateDefaults } from "./date-defaults.js";
-import { createFieldPanel } from "./field-panel.js";
+import {
+  createFieldPanel,
+  PENDING_WORD_POLICY_MESSAGE,
+} from "./field-panel.js";
 import { createFields } from "./fields.js";
 import { createOffice } from "./office.js";
 import { createOperations } from "./operations.js";
@@ -197,8 +200,18 @@ function addToolbarMenuItems(actions) {
   }
 }
 
+function runWordAction(action, ...args) {
+  if (
+    (action === ACTIONS.SAVE_TEMPLATE || action === ACTIONS.PUBLISH) &&
+    fields.hasPendingPolicy()
+  ) {
+    setStatus(PENDING_WORD_POLICY_MESSAGE, "error");
+    return Promise.resolve({ error: PENDING_WORD_POLICY_MESSAGE, ok: false });
+  }
+  return operations.runAction(action, ...args);
+}
+
 function attachToolbarHandlers(actions) {
-  const currentOperations = operations;
   for (const action of actions) {
     const buttonId = buttonIdForAction(action);
 
@@ -208,7 +221,7 @@ function attachToolbarHandlers(actions) {
 
     try {
       window.Asc.plugin.attachToolbarMenuClickEvent(buttonId, () => {
-        void currentOperations.runAction(action);
+        void runWordAction(action);
       });
     } catch (error) {
       setStatus(
@@ -319,7 +332,7 @@ function exposeFormBridge() {
     extractFormData: office.extractFormData,
     getRuntimeOptions: () => runtimeOptions,
     pollOperation: operations.pollOperation,
-    runAction: operations.runAction,
+    runAction: runWordAction,
     submitForm: operations.submitForm,
   });
   if (runtimeOptions.action === ACTIONS.TEMPLATE_EDIT) {
@@ -374,12 +387,15 @@ function initializePlugin() {
   bridge = createBridge(runtimeOptions, office, {
     getFieldSelection: () => fields.state.selection,
     loadFieldRules: () => fields.loadFieldRules(),
-    runAction: (...args) => operations.runAction(...args),
+    runAction: runWordAction,
     setPanelStatus: (...args) => panel.setPanelStatus(...args),
     setStatus,
   });
   panel = createFieldPanel(() => fields);
   fields = createFields(runtimeOptions, office, bridge, panel, api);
+  if (runtimeOptions.action === ACTIONS.TEMPLATE_EDIT) {
+    bridge.setTemplatePanelPending(false);
+  }
   operations = createOperations(runtimeOptions, office, prefill, bridge, api, {
     isInitializationPending: () => initializationPending,
     setStatus,

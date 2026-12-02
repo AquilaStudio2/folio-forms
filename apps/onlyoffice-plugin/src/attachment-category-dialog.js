@@ -146,7 +146,7 @@ export const chooseAttachmentCategory = ({
   };
   const unload = () => finish(null);
   const timer = window.setTimeout(
-    () => finish(null, new Error("เปิดหน้าต่างเลือกหมวดไม่ได้ กรุณาเปิดตัวแก้ไขใหม่")),
+    () => finish(null, new Error("เปิดหน้าต่างเลือกหมวดไม่ได้ กดปุ่มเดิมเพื่อลองอีกครั้ง")),
     5000
   );
   window.addEventListener("message", handle);

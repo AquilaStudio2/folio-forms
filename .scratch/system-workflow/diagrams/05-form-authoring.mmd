@@ -7,6 +7,10 @@ flowchart TD
     draft["สร้าง Form และ TemplateDraft"]
     lease["เปิด editor พร้อม lease"]
     design["จัดหน้าและตั้งค่าฟิลด์"]
+    unapplied{"ยังมีการตั้งค่าในแผงที่ไม่ยืนยัน?"}
+    recoverPanel["ระบุรายการค้าง กลับไปยืนยันหรือเลือกทิ้ง"]
+    exit{"จะออกและยังมีงานไม่บันทึก?"}
+    exitPrompt{"ยืนยันออก หรืออยู่ต่อ"}
     working["XLSX Apply: กฎและ workbook ที่ยังอยู่ใน editor"]
     save["Save Template ผ่าน Operation"]
     saved["ฉบับบันทึก: กฎและ workbook ของ XLSX commit พร้อมกัน"]
@@ -25,12 +29,19 @@ flowchart TD
     kind -->|"docx"| docx --> draft
     kind -->|"xlsx"| xlsx --> draft
     draft --> lease --> design
-    design -->|"XLSX"| working
-    design -->|"DOCX"| save
+    design -->|"จะบันทึกหรือเผยแพร่"| unapplied
+    unapplied -->|"มี"| recoverPanel --> design
+    unapplied -->|"ไม่มี: XLSX"| working
+    unapplied -->|"ไม่มี: DOCX"| save
     working --> save
     save --> saved --> design
-    design -->|"DOCX"| publish
+    unapplied -->|"ไม่มี: DOCX"| publish
     working --> publish
+    design -->|"จะออก"| exit
+    exit -->|"มี"| exitPrompt
+    exitPrompt -->|"อยู่ต่อ"| design
+    exitPrompt -->|"ยืนยันออก"| list
+    exit -->|"ไม่มี"| list
     publish --> validate --> immutable --> share
     save -.->|"ไม่ได้คำตอบที่ยืนยันผล"| recover
     publish -.->|"ไม่ได้คำตอบที่ยืนยันผล"| recover

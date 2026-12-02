@@ -115,6 +115,7 @@ const openOriginal = async () => {
   });
   await router.load();
   render(<RouterProvider router={router} />);
+  return router;
 };
 
 const connectPlugin = async () => {
@@ -165,6 +166,61 @@ const completePublication = (publicId: string, source: Window) => {
     );
   });
 };
+
+it("keeps unsaved authoring work on Escape and leaves only after explicit discard", async () => {
+  const router = await openOriginal();
+  const { source } = await connectPlugin();
+  const exitDialog = document.querySelector("dialog");
+  if (!exitDialog) {
+    throw new Error("Missing authoring exit dialog");
+  }
+  exitDialog.showModal = () => {
+    exitDialog.open = true;
+  };
+  exitDialog.close = () => {
+    exitDialog.open = false;
+  };
+  const title = screen.getByRole("textbox", { name: "ชื่อแบบฟอร์ม" });
+  fireEvent.change(title, { target: { value: "Local edit" } });
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          bridgeId: "editor-bridge",
+          pending: true,
+          source: "form-bridge",
+          type: "template-panel-pending",
+        },
+        origin: window.location.origin,
+        source,
+      })
+    );
+  });
+  const back = screen.getByRole("button", { name: "กลับไปยังรายการแบบฟอร์ม" });
+  fireEvent.click(back);
+  await screen.findByRole("dialog", {
+    name: "มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก",
+  });
+  fireEvent(exitDialog, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(exitDialog.open).toBe(false));
+  expect(router.state.location.pathname).toContain(originalId);
+  expect(title).toHaveValue("Local edit");
+  expect(screen.getByTitle("Native editor fixture")).toBeInTheDocument();
+  fireEvent.click(back);
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "ทิ้งการเปลี่ยนแปลงและออก",
+    })
+  );
+  await waitFor(() => expect(router.state.location.pathname).toBe("/admin"));
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.some(
+        ([, init]) => init?.method === "POST" || init?.method === "PATCH"
+      )
+  ).toBe(false);
+});
 
 it("keeps a copy as a draft after publishing its source until explicitly published", async () => {
   await openOriginal();

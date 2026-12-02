@@ -1,0 +1,10 @@
+# Recover Excel Field, table and repair drafts
+
+Status: ready-for-agent
+Blocked by: none
+
+## Acceptance
+
+List all unapplied panel changes by kind and original worksheet/range or existing binding label/Tag. Show target in blocked Save/Publish feedback. Provide accessible return to the exact pending editor item, and confirmed removal of only that draft. Keep the Save/Publish guard. Preserve pending repair column-order inputs when switching targets and return the repair target; never apply orders to another range silently. Keep workbook-local applied work separate. Verify through the real plugin bundle including return, discard and preservation.
+
+## Comments

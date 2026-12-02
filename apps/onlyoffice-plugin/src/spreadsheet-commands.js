@@ -52,6 +52,37 @@ export function spreadsheetSelectionCommand() {
     }),
   });
 }
+export function spreadsheetReturnToSelectionCommand() {
+  const { sheet: sheetName, address } = Asc.scope.folioSpreadsheetReturnTarget;
+  const normalize = (value) => value.split("!").at(-1).replaceAll("$", "");
+  const expected = normalize(address);
+  if (!/^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?$/u.test(expected)) {
+    return false;
+  }
+  const sheet = Api.GetSheet(sheetName);
+  if (sheet?.GetName() !== sheetName) {
+    return false;
+  }
+  const range = sheet.GetRange(expected);
+  if (
+    !range ||
+    normalize(range.GetAddress(true, true, "xlA1", false)) !== expected
+  ) {
+    return false;
+  }
+  if (Api.GetActiveSheet().GetName() !== sheetName) {
+    sheet.SetActive();
+  }
+  if (Api.GetActiveSheet().GetName() !== sheetName) {
+    return false;
+  }
+  range.Select();
+  return (
+    normalize(
+      Api.GetActiveSheet().GetSelection().GetAddress(true, true, "xlA1", false)
+    ) === expected
+  );
+}
 export function spreadsheetAnchorCommand() {
   const input = Asc.scope.folioSpreadsheetAnchor;
   if (input.replace) {

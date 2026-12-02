@@ -16,6 +16,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof Router>()),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
+  useBlocker: () => ({ status: "idle" }),
   useNavigate: () => vi.fn(),
   useParams: () => ({ formId: "form" }),
 }));

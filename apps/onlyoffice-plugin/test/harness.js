@@ -494,7 +494,9 @@ export const createHarness = ({
   };
   const spreadsheetShapes = [];
   // oxlint-disable no-use-before-define -- Native sheet and range objects refer to one another lazily.
-  const spreadsheetSheet = () => ({
+  const spreadsheetSheet = (
+    sheetName = spreadsheetSelection.sheet || "Sheet1"
+  ) => ({
     AddDefName: (name, reference) => {
       spreadsheetNames.set(name, reference);
       return true;
@@ -580,7 +582,7 @@ export const createHarness = ({
       spreadsheetShapes.filter((shape) => !shape.Drawing.removed),
     GetDefNames: () =>
       [...spreadsheetNames.keys()].map((name) => Api.GetDefName(name)),
-    GetName: () => spreadsheetSelection?.sheet || "Sheet1",
+    GetName: () => sheetName,
     GetRange: (address) =>
       /^\d+:\d+$/u.test(address)
         ? { GetHidden: () => false }
@@ -601,7 +603,9 @@ export const createHarness = ({
         (object) => !object.Drawing?.removed
       ),
     GetSelection: () => spreadsheetRange(spreadsheetSelection?.address || "A1"),
-    SetActive() {},
+    SetActive() {
+      spreadsheetSelection.sheet = sheetName;
+    },
     worksheet: nativeValidationModel.worksheet,
   });
   nativeValidationModel.worksheet.getId = () =>
@@ -706,7 +710,14 @@ export const createHarness = ({
         },
       };
     },
-    GetSheet: spreadsheetSheet,
+    GetSheet: (sheetName) => {
+      if (!spreadsheetSelection.sheets) {
+        return spreadsheetSheet();
+      }
+      return spreadsheetSelection.sheets.includes(sheetName)
+        ? spreadsheetSheet(sheetName)
+        : null;
+    },
     GetSheets: () => [spreadsheetSheet()],
     Save() {
       saveCalls.push("save");

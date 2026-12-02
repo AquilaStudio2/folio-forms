@@ -28,6 +28,7 @@ export function createBridge(options, office, callbacks) {
     setPanelStatus,
   } = callbacks;
   let documentDirty = false;
+  let templatePanelPending;
   let pendingFieldSelection;
   let bridgeAcknowledged = false;
   let bridgeMessageListenerAttached = false;
@@ -214,6 +215,23 @@ export function createBridge(options, office, callbacks) {
     }
   }
 
+  function postTemplatePanelPending() {
+    postBridgeMessage({
+      pending: templatePanelPending,
+      source: BRIDGE_MESSAGE_SOURCE,
+      type: "template-panel-pending",
+    });
+  }
+
+  function setTemplatePanelPending(pending) {
+    if (templatePanelPending !== pending) {
+      templatePanelPending = pending;
+      if (bridgeAcknowledged) {
+        postTemplatePanelPending();
+      }
+    }
+  }
+
   function settleCapabilityRequest(requestId, settle, value) {
     const pending = pendingCapabilityRequests.get(requestId);
     if (!pending) {
@@ -385,6 +403,9 @@ export function createBridge(options, office, callbacks) {
         pendingFieldSelection = undefined;
         postFieldSelection(pending);
       }
+      if (templatePanelPending !== undefined) {
+        postTemplatePanelPending();
+      }
       if (
         options.action === ACTIONS.TEMPLATE_EDIT &&
         getFieldSelection()?.controlKey &&
@@ -549,6 +570,7 @@ export function createBridge(options, office, callbacks) {
     requestActionCapability,
     sendFieldSelection,
     setDirtyState,
+    setTemplatePanelPending,
     startBridge,
   };
 }

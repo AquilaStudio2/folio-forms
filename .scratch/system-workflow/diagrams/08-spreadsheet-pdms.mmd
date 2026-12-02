@@ -47,6 +47,8 @@ flowchart TD
     settings -->|"เพิ่มช่องแนบไฟล์ / เปลี่ยนหมวด"| categoryDialog["แผงหลักเริ่มคำเลือกและโหลดหมวด"]
     categoryDialog --> categoryRelay["Parent: ตรวจ origin/frame และ bridge/channel/document/request"]
     categoryRelay --> categoryPopup["Background popup นอก sidebar: ShowInputHelper แบบ PDMS"]
+    categoryDialog -->|"popup ไม่ยืนยันการเปิดภายในกำหนด"| retryPopup["กดปุ่มเดิมเพื่อลองเปิดใหม่โดยไม่รีเฟรช"]
+    retryPopup --> categoryDialog
     categoryDialog --> ecmAdmin
     categoryPopup -->|"ยกเลิกระหว่างโหลด / Escape"| unchanged
     subgraph ecmFlow ["ECM: หมวดเอกสารและ shared authentication"]

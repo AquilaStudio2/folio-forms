@@ -84,6 +84,12 @@ interface DirtyStateBridgeMessage {
   source: "form-bridge";
   type: "dirty-state";
 }
+interface TemplatePanelPendingMessage {
+  bridgeId: string;
+  pending: boolean;
+  source: "form-bridge";
+  type: "template-panel-pending";
+}
 interface BridgeReadyMessage {
   bridgeId: string;
   source: "form-bridge";
@@ -157,6 +163,18 @@ export const parseDirtyStateMessage = (
   value.source === "form-bridge" &&
   value.type === "dirty-state"
     ? (value as unknown as DirtyStateBridgeMessage)
+    : null;
+
+export const parseTemplatePanelPendingMessage = (
+  value: unknown,
+  bridgeId: string
+): TemplatePanelPendingMessage | null =>
+  isRecord(value) &&
+  value.bridgeId === bridgeId &&
+  typeof value.pending === "boolean" &&
+  value.source === "form-bridge" &&
+  value.type === "template-panel-pending"
+    ? (value as unknown as TemplatePanelPendingMessage)
     : null;
 
 export const parseCapabilityRequest = (
@@ -294,7 +312,8 @@ interface EditorOperationBridgeMessage {
 export type EditorBridgeMessage =
   | DirtyStateBridgeMessage
   | EditorOperationBridgeMessage
-  | FieldSelectionBridgeMessage;
+  | FieldSelectionBridgeMessage
+  | TemplatePanelPendingMessage;
 
 export const acknowledgeBridge = (
   source: MessageEventSource,
