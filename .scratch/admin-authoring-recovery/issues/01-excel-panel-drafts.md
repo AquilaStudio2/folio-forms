@@ -1,7 +1,9 @@
 # Recover Excel Field, table and repair drafts
 
 Status: resolved
+
 Type: task
+
 Blocked by: none
 
 ## Acceptance

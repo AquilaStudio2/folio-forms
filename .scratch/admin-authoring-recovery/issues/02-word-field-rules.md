@@ -1,7 +1,9 @@
 # Preserve unapplied Word Field policy
 
 Status: resolved
+
 Type: task
+
 Blocked by: none
 
 ## Acceptance

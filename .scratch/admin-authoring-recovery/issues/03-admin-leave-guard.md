@@ -1,7 +1,9 @@
 # Protect unsaved Admin authoring on navigation
 
 Status: resolved
+
 Type: task
+
 Blocked by: 01, 02
 
 ## Acceptance
