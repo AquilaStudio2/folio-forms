@@ -376,6 +376,39 @@ describe("DOCX keeps the original direct authoring flow", () => {
     );
   });
 
+  it("blocks template actions and discard while a Word policy PATCH is active", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ editorConfigUrl: "/editor-config", form })
+      )
+    );
+    render(<Editor />);
+    await screen.findByTestId("editor");
+    for (const saving of [true, false]) {
+      await act(async () => {
+        await editor.props?.onBridgeMessage?.({
+          bridgeId: "editor",
+          pending: false,
+          saving,
+          source: "form-bridge",
+          type: "template-panel-pending",
+        });
+      });
+      for (const button of [
+        screen.getByRole("button", { name: "บันทึกแบบร่าง" }),
+        screen.getByRole("button", { name: "เผยแพร่" }),
+        screen.getByText("ทิ้งการเปลี่ยนแปลงและออก"),
+      ]) {
+        if (saving) {
+          expect(button).toBeDisabled();
+        } else {
+          expect(button).toBeEnabled();
+        }
+      }
+    }
+  });
+
   it.each(["save", "publish"])(
     "%s uses fresh config, original body and HTTP polling without a plugin",
     async (action) => {
@@ -414,6 +447,7 @@ describe("DOCX keeps the original direct authoring flow", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: label }));
       await waitFor(() => expect(finishPoll).toBeTypeOf("function"));
+      expect(screen.getByTestId("editor").closest("[inert]")).not.toBeNull();
       const request = vi
         .mocked(fetch)
         .mock.calls.find(([path]) =>
@@ -441,6 +475,7 @@ describe("DOCX keeps the original direct authoring flow", () => {
         )
       ).toBeInTheDocument();
       if (action === "save") {
+        expect(screen.getByTestId("editor").closest("[inert]")).toBeNull();
         expect(editor.props?.revision).toBe(1);
       } else {
         expect(screen.queryByTestId("editor")).not.toBeInTheDocument();
@@ -516,6 +551,57 @@ describe("DOCX keeps the original direct authoring flow", () => {
             : "เผยแพร่แบบฟอร์มแล้ว คำตอบใหม่จะใช้เอกสารฉบับนี้"
         )
       ).toBeInTheDocument();
+    }
+  );
+
+  it.each([true, false])(
+    "holds an ambiguous Word save (known ID: %s)",
+    async (knownId) => {
+      let reads = 0;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith("/editor-config")) {
+          return Response.json(config);
+        }
+        if (path.endsWith("/forms/form/save")) {
+          if (!knownId) {
+            throw new TypeError("network interrupted");
+          }
+          return Response.json({ operationId: "original" });
+        }
+        if (path.endsWith("/operations/original")) {
+          reads += 1;
+          if (reads === 1) {
+            throw new TypeError("network interrupted");
+          }
+          return Response.json({ id: "original", status: "completed" });
+        }
+        return Response.json({ editorConfigUrl: "/editor-config", form });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      render(<Editor />);
+      const saveButton = await screen.findByRole("button", {
+        name: "บันทึกแบบร่าง",
+      });
+      await waitFor(() => expect(saveButton).toBeEnabled());
+      fireEvent.click(saveButton);
+      expect(await screen.findByRole("alert")).toHaveTextContent(/ยังยืนยันผล/u);
+      expect(screen.getByRole("button", { name: "เผยแพร่" })).toBeDisabled();
+      expect(screen.getByTestId("editor").closest("[inert]")).not.toBeNull();
+      if (knownId) {
+        fireEvent.click(screen.getByRole("button", { name: "ตรวจผลรอบเดิม" }));
+        await screen.findByText("บันทึกแบบร่างเรียบร้อยแล้ว");
+        expect(reads).toBe(2);
+      } else {
+        expect(
+          screen.getByRole("button", { name: "บันทึกแบบร่าง" })
+        ).toBeDisabled();
+      }
+      expect(
+        fetchMock.mock.calls.filter(([path]) =>
+          String(path).endsWith("/forms/form/save")
+        )
+      ).toHaveLength(1);
     }
   );
 });

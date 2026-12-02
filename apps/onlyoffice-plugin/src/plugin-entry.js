@@ -203,7 +203,7 @@ function addToolbarMenuItems(actions) {
 function runWordAction(action, ...args) {
   if (
     (action === ACTIONS.SAVE_TEMPLATE || action === ACTIONS.PUBLISH) &&
-    fields.hasPendingPolicy()
+    (fields.state.saving || fields.hasPendingPolicy())
   ) {
     setStatus(PENDING_WORD_POLICY_MESSAGE, "error");
     return Promise.resolve({ error: PENDING_WORD_POLICY_MESSAGE, ok: false });

@@ -8,6 +8,50 @@ import {
   selectedControl,
 } from "./harness.js";
 
+test("keeps a Word policy draft until the saved rules can be read", async () => {
+  const rule = {
+    prefillPointer: "/account/name",
+    prefillPolicy: "lock-when-available",
+    required: false,
+    tag: "title",
+  };
+  const harness = createHarness({
+    action: "template-edit",
+    capabilityResponses: ["first", "reload", "write"],
+    responses: [
+      { httpStatus: 503 },
+      { rules: [rule] },
+      { rule: { ...rule, required: true } },
+    ],
+    selection: selectedControl("title", "text", "control-1"),
+  });
+  acknowledgeBridge(harness);
+  await flushPlugin();
+  const required = harness.element("field-required");
+  const form = harness.element("field-policy-form");
+  required.checked = true;
+  required.dispatchEvent({ target: required, type: "change" });
+  form.dispatchEvent({ type: "submit" });
+  await flushPlugin();
+  expect(harness.requests.map(({ method }) => method)).toEqual(["GET"]);
+  expect(required.checked).toBe(true);
+
+  await harness.window.FormBridge.refreshSelection();
+  form.dispatchEvent({ type: "submit" });
+  await flushPlugin();
+  const patch = harness.requests.find(({ method }) => method === "PATCH");
+  expect(JSON.parse(patch.body)).toMatchObject({ ...rule, required: true });
+  expect(
+    harness.messages
+      .map(({ message }) => message)
+      .filter(({ type }) => type === "template-panel-pending")
+      .slice(-2)
+  ).toEqual([
+    expect.objectContaining({ pending: true, saving: true }),
+    expect.objectContaining({ pending: false, saving: false }),
+  ]);
+});
+
 test("configures the selected field with exact schema pointers and policy", async () => {
   let copiedPointer = null;
   const pointer = "/account/address/city";

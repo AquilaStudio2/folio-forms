@@ -29,6 +29,7 @@ export function createBridge(options, office, callbacks) {
   } = callbacks;
   let documentDirty = false;
   let templatePanelPending;
+  let templatePanelSaving = false;
   let pendingFieldSelection;
   let bridgeAcknowledged = false;
   let bridgeMessageListenerAttached = false;
@@ -218,14 +219,16 @@ export function createBridge(options, office, callbacks) {
   function postTemplatePanelPending() {
     postBridgeMessage({
       pending: templatePanelPending,
+      saving: templatePanelSaving,
       source: BRIDGE_MESSAGE_SOURCE,
       type: "template-panel-pending",
     });
   }
 
-  function setTemplatePanelPending(pending) {
-    if (templatePanelPending !== pending) {
+  function setTemplatePanelPending(pending, saving = false) {
+    if (templatePanelPending !== pending || templatePanelSaving !== saving) {
       templatePanelPending = pending;
+      templatePanelSaving = saving;
       if (bridgeAcknowledged) {
         postTemplatePanelPending();
       }

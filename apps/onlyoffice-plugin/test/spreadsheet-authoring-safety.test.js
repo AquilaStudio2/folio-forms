@@ -229,7 +229,10 @@ test("repairing a missing table anchor requires explicit column choices and stay
   expect(repairAt("D4:E5")).toBeUndefined();
   expect(control(harness, "Left (left)").value).toBe("2");
   expect(harness.spreadsheetNames.size).toBe(0);
-  await click(harness, "ผูกตำแหน่งใหม่กับช่วงที่เลือก");
+  const repairGroup = control(harness, "Left (left)").parentNode.parentNode;
+  const applyingRepair = click(harness, "ผูกตำแหน่งใหม่กับช่วงที่เลือก");
+  expect(repairGroup.disabled).toBe(true);
+  await applyingRepair;
   expect(harness.spreadsheetNames.get(table.anchor)).toBe("'Sheet1'!A1:B2");
   expect(harness.spreadsheetNames.get(spreadsheetColumnAnchor(first.id))).toBe(
     "'Sheet1'!$B$1:$B$2"

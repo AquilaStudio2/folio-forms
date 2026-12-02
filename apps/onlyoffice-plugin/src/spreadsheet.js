@@ -1131,7 +1131,13 @@ export function initializeSpreadsheet(options, setStatus) {
     setStatus("ตั้งค่าช่องแล้ว รอบันทึกต้นแบบ", "success");
     renderList();
   }
-  async function mutateBinding(change, requestedTarget, mutate, onCommitted) {
+  async function mutateBinding(
+    change,
+    requestedTarget,
+    mutate,
+    onCommitted,
+    savingDraftKey = null
+  ) {
     const cleanupNames = uploadPocCleanupNames(change, bindings);
     const target = {
       ...requestedTarget,
@@ -1168,6 +1174,29 @@ export function initializeSpreadsheet(options, setStatus) {
       native.frozen = true;
       await office.freezeEditor();
       native.lockConfirmed = true;
+      if (change.action === "upsert") {
+        const previous = bindingValue(bindings, change.kind, change.value.id);
+        const ineligible =
+          change.kind !== "table" &&
+          (change.value.type !== "text" || change.value.computed);
+        if (previous && (ineligible || previous.key !== change.value.key)) {
+          const bindingIds =
+            change.kind === "table"
+              ? previous.columns.map((field) => field.id)
+              : [previous.id];
+          const targets = await captureUploadPocTargets(bindingIds);
+          if (targets.length) {
+            validatePanelDrafts(savingDraftKey);
+          }
+          pocChange = {
+            reason: ineligible ? "ineligible/type-change" : "key-change",
+            bindingIds: [...new Set(targets.map((item) => item.bindingId))],
+            targets,
+            // oxlint-disable-next-line prefer-structured-clone -- The plugin VM and supported embedded browsers do not expose structuredClone.
+            bindings: JSON.parse(JSON.stringify(bindings)),
+          };
+        }
+      }
       if (
         change.action === "upsert" &&
         !change.repair &&
@@ -1181,26 +1210,6 @@ export function initializeSpreadsheet(options, setStatus) {
           ).offset;
         } else if (change.value.id === bindings.table.id) {
           change.value.columns = bindings.table.columns;
-        }
-      }
-      if (change.action === "upsert") {
-        const previous = bindingValue(bindings, change.kind, change.value.id);
-        const ineligible =
-          change.kind !== "table" &&
-          (change.value.type !== "text" || change.value.computed);
-        if (previous && (ineligible || previous.key !== change.value.key)) {
-          const bindingIds =
-            change.kind === "table"
-              ? previous.columns.map((field) => field.id)
-              : [previous.id];
-          const targets = await captureUploadPocTargets(bindingIds);
-          pocChange = {
-            reason: ineligible ? "ineligible/type-change" : "key-change",
-            bindingIds: [...new Set(targets.map((item) => item.bindingId))],
-            targets,
-            // oxlint-disable-next-line prefer-structured-clone -- The plugin VM and supported embedded browsers do not expose structuredClone.
-            bindings: JSON.parse(JSON.stringify(bindings)),
-          };
         }
       }
       snapshot = await captureNativeState(target);
@@ -1606,6 +1615,7 @@ export function initializeSpreadsheet(options, setStatus) {
       "ระบุลำดับคอลัมน์ของแต่ละช่อง นับจากซ้ายของช่วงข้อมูล เริ่มที่ 1";
     repairColumns.append(repairLegend);
     panel.append(repairColumns);
+    authoringControls.push(repairColumns);
     const confirmedColumns = new Map();
     let displayedRepair = null;
     const diagnostic = document.createElement("p");
@@ -2531,7 +2541,8 @@ export function initializeSpreadsheet(options, setStatus) {
             }
             bridge.setDirtyState(true);
           }
-        }
+        },
+        savedDraftKey
       );
       if (promotions.length) {
         await saveAttachmentTemplate(true);

@@ -226,6 +226,32 @@ test("native cleanup rejection restores marker and never removes or reprojects c
   });
 });
 
+test("retagging a managed Field leaves competing drafts recoverable before mutating", async () => {
+  const { harness, selected } = await setup();
+  selected.address = "C3";
+  harness.window.Asc.plugin.init();
+  await flushPlugin();
+  const title = control(harness, "Title · ชื่อช่อง");
+  title.value = "Unapplied new Field";
+  title.dispatchEvent({ type: "input" });
+  selected.address = "B3";
+  harness.window.Asc.plugin.init();
+  await flushPlugin();
+  const existing = control(harness, "ช่องที่บันทึกแล้ว");
+  existing.value = "folio_a";
+  existing.dispatchEvent({ type: "change" });
+  control(harness, "Tag · รหัสช่อง").value = "renamed";
+  await click(harness);
+  expect(harness.statusElement.textContent).toContain("Sheet1!C3");
+  expect(
+    await harness.window.FormBridge.getSpreadsheetBindings(false)
+  ).toMatchObject({ bindings: { fields: [{ key: "a" }] } });
+  const discard = descendants(harness.body).find(
+    (node) => node.textContent === "ทิ้งการตั้งค่ารายการนี้"
+  );
+  expect(discard.disabled).toBe(false);
+});
+
 test.each([false, true])(
   "rename reprojects captured controls before checkpoint and tolerates partial retry: table %s",
   async (table) => {

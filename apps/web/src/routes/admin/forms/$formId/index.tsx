@@ -174,6 +174,12 @@ const FormEditorRoute = () => {
   const [commandReady, setCommandReady] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
   const [templatePanelPending, setTemplatePanelPending] = useState(false);
+  const [wordPolicySaving, setWordPolicySaving] = useState(false);
+  const wordPolicyBlockedRef = useRef(false);
+  const [wordUnresolved, setWordUnresolved] = useState<{
+    action: "save" | "publish";
+    operationId?: string;
+  } | null>(null);
   const [editorDraftUnresolved, setEditorDraftUnresolved] = useState(false);
   const [saveRequest, setSaveRequest] = useState(0);
   const [saveAction, setSaveAction] = useState<"save-template" | "publish">(
@@ -195,6 +201,8 @@ const FormEditorRoute = () => {
   const shouldWarnBeforeExit =
     hasLocalChanges ||
     authoringBusy ||
+    wordPolicySaving ||
+    wordUnresolved !== null ||
     metadataBusy !== null ||
     editorDraftUnresolved;
   const exitBlocker = useBlocker({
@@ -203,6 +211,8 @@ const FormEditorRoute = () => {
     shouldBlockFn: () =>
       hasLocalChanges ||
       authoringBusy ||
+      wordPolicySaving ||
+      wordUnresolved !== null ||
       metadataGuardRef.current ||
       editorDraftUnresolved,
     withResolver: true,
@@ -257,6 +267,9 @@ const FormEditorRoute = () => {
     setEditorState("loading");
     setEditorDirty(false);
     setTemplatePanelPending(false);
+    setWordPolicySaving(false);
+    wordPolicyBlockedRef.current = false;
+    setWordUnresolved(null);
     // A new editor must not replay a command issued for the previous form.
     setSaveRequest(0);
 
@@ -291,7 +304,10 @@ const FormEditorRoute = () => {
   }, [publicId, reloadToken]);
 
   useEffect(() => {
-    if (operationStatus !== "pending" && operationStatus !== "processing") {
+    if (
+      (form?.documentKind === "docx" && busy !== null) ||
+      (operationStatus !== "pending" && operationStatus !== "processing")
+    ) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -305,7 +321,7 @@ const FormEditorRoute = () => {
       );
     }, 330_000);
     return () => window.clearTimeout(timer);
-  }, [operationStatus, form?.documentKind]);
+  }, [busy, operationStatus, form?.documentKind]);
 
   if (loading) {
     return (
@@ -348,8 +364,14 @@ const FormEditorRoute = () => {
     (loadedForm.documentKind !== "xlsx" || commandReady) &&
     !busy &&
     !metadataBusy &&
+    !wordPolicySaving &&
     !operationBusy;
-  const metadataCanAct = !busy && !metadataBusy && !operationBusy;
+  const canCheckWord =
+    Boolean(wordUnresolved?.operationId) &&
+    !authoringBusy &&
+    !wordPolicySaving &&
+    !metadataBusy;
+  const metadataCanAct = !authoringBusy && !metadataBusy && !wordUnresolved;
   const canDuplicate =
     loadedForm.status === "draft" || loadedForm.status === "published";
   let fillMethodHelp =
@@ -377,11 +399,15 @@ const FormEditorRoute = () => {
       );
     }
   };
-  const perform = async (action: "save" | "publish") => {
-    if (!canAct || busyGuardRef.current || !editorConfigUrl) {
+  const perform = async (action: "save" | "publish", checking = false) => {
+    if (
+      busyGuardRef.current ||
+      !editorConfigUrl ||
+      (checking ? !canCheckWord : !canAct || wordUnresolved !== null)
+    ) {
       return;
     }
-    if (wordFieldPolicyPending) {
+    if (!checking && wordFieldPolicyPending) {
       setError(
         "มีการตั้งค่าฟิลด์ Word ที่ยังไม่ได้บันทึก กรุณาบันทึกหรือทิ้งการตั้งค่าในแผงฟิลด์ก่อนบันทึกแบบร่างหรือเผยแพร่"
       );
@@ -389,7 +415,7 @@ const FormEditorRoute = () => {
       return;
     }
     busyGuardRef.current = true;
-    setBusy(action);
+    setBusy(checking ? "save" : action);
     setOperationStatus("pending");
     setError(null);
     setNotice(null);
@@ -399,30 +425,49 @@ const FormEditorRoute = () => {
       setSaveRequest((value) => value + 1);
       return;
     }
+    let operationId = checking ? wordUnresolved?.operationId : undefined;
+    let dispatched = checking;
+    let terminalFailure = false;
     try {
-      const editorConfig = await apiGet<AdminEditorConfig>(editorConfigUrl, {
-        timeoutMs: 30_000,
-      });
-      const documentKey = editorConfig.config?.document?.key;
-      if (typeof documentKey !== "string" || !documentKey) {
-        throw new Error("document_key_unavailable");
-      }
-      const capabilityAction = action === "save" ? "save-template" : "publish";
-      const capability = editorConfig.bridge?.capabilities?.[capabilityAction];
-      if (!capability) {
-        throw new Error("editor_capability_unavailable");
-      }
-      const result = await apiPost<{ operationId?: string }>(
-        `/api/admin/forms/${publicId}/${action}`,
-        { documentKey },
-        capability,
-        { timeoutMs: 30_000 }
-      );
-      if (result.operationId) {
-        await waitForOperation(result.operationId, (operation) => {
-          setOperationStatus(operation.status);
+      if (!checking) {
+        const editorConfig = await apiGet<AdminEditorConfig>(editorConfigUrl, {
+          timeoutMs: 30_000,
         });
+        const documentKey = editorConfig.config?.document?.key;
+        if (typeof documentKey !== "string" || !documentKey) {
+          throw new Error("document_key_unavailable");
+        }
+        const capabilityAction =
+          action === "save" ? "save-template" : "publish";
+        const capability =
+          editorConfig.bridge?.capabilities?.[capabilityAction];
+        if (!capability) {
+          throw new Error("editor_capability_unavailable");
+        }
+        if (wordPolicyBlockedRef.current) {
+          setOperationStatus("failed");
+          setError(
+            "กรุณารอให้การตั้งค่าฟิลด์ Word บันทึกเสร็จ หรือนำการตั้งค่าที่ค้างอยู่ไปใช้ก่อนลองอีกครั้ง"
+          );
+          return;
+        }
+        dispatched = true;
+        const result = await apiPost<{ operationId?: string }>(
+          `/api/admin/forms/${publicId}/${action}`,
+          { documentKey },
+          capability,
+          { timeoutMs: 30_000 }
+        );
+        ({ operationId } = result);
       }
+      if (!operationId) {
+        throw new Error("operation_id_unavailable");
+      }
+      await waitForOperation(operationId, (operation) => {
+        terminalFailure = operation.status === "failed";
+        setOperationStatus(operation.status);
+      });
+      setWordUnresolved(null);
       if (action === "save") {
         setEditorState("loading");
         setEditorRevision((value) => value + 1);
@@ -437,6 +482,22 @@ const FormEditorRoute = () => {
       await refreshFormAfterOperation(action);
     } catch (caughtError) {
       setOperationStatus("failed");
+      const rejected =
+        !operationId &&
+        caughtError instanceof ApiError &&
+        caughtError.status >= 400 &&
+        caughtError.status < 500 &&
+        caughtError.status !== 408;
+      if (dispatched && !terminalFailure && !rejected) {
+        setWordUnresolved({ action, operationId });
+        setError(
+          operationId
+            ? "ยังยืนยันผลคำขอเดิมไม่ได้ กรุณากดตรวจผลรอบเดิมโดยไม่ส่งคำขอใหม่"
+            : "ยังยืนยันผลคำขอเดิมไม่ได้และไม่มีรหัสตรวจผล ไม่สามารถส่งคำขอใหม่จากหน้านี้ได้ หากต้องออก ให้เปิดแบบฟอร์มใหม่เพื่อตรวจสอบผลก่อนดำเนินการต่อ"
+        );
+        return;
+      }
+      setWordUnresolved(null);
       setError(
         detailErrorMessage(
           caughtError,
@@ -451,6 +512,12 @@ const FormEditorRoute = () => {
     }
   };
   const requestAction = (action: "save" | "publish") => {
+    if (wordUnresolved) {
+      if (action === "save" && wordUnresolved.operationId) {
+        void perform(wordUnresolved.action, true);
+      }
+      return;
+    }
     if (!canAct || busyGuardRef.current) {
       return;
     }
@@ -625,7 +692,18 @@ const FormEditorRoute = () => {
     if (message.type === "template-panel-pending") {
       if (canEditTemplate) {
         setTemplatePanelPending(message.pending);
+        if (loadedForm.documentKind === "docx") {
+          wordPolicyBlockedRef.current =
+            message.pending || message.saving === true;
+          setWordPolicySaving(message.saving === true);
+        }
       }
+      return;
+    }
+    if (
+      loadedForm.documentKind === "docx" &&
+      (busyGuardRef.current || wordUnresolved)
+    ) {
       return;
     }
     if (
@@ -707,20 +785,23 @@ const FormEditorRoute = () => {
 
   const status = formStatusDetails[loadedForm.status];
 
-  const busyDraftActionLabel = editorDraftUnresolved
-    ? "กำลังตรวจผล…"
-    : "กำลังบันทึก…";
-  const draftActionLabel = editorDraftUnresolved
-    ? "ตรวจผลรอบเดิม"
-    : "บันทึกแบบร่าง";
-  const exitBusy = authoringBusy || metadataBusy !== null;
+  const busyDraftActionLabel =
+    editorDraftUnresolved || wordUnresolved ? "กำลังตรวจผล…" : "กำลังบันทึก…";
+  const draftActionLabel =
+    editorDraftUnresolved || wordUnresolved?.operationId
+      ? "ตรวจผลรอบเดิม"
+      : "บันทึกแบบร่าง";
+  const exitBusy = authoringBusy || wordPolicySaving || metadataBusy !== null;
   let exitDescription =
     "การออกจะทิ้งเฉพาะการแก้ไขที่ยังไม่บันทึกในหน้านี้ ฉบับที่บันทึกแล้วจะไม่เปลี่ยน";
   if (exitBusy) {
     exitDescription = "กำลังบันทึกหรือเปลี่ยนแปลงข้อมูล กรุณารอผลก่อนออกจากหน้านี้";
-  } else if (editorDraftUnresolved) {
+  } else if (wordUnresolved || editorDraftUnresolved) {
     exitDescription =
       "ยังยืนยันผลคำขอเดิมไม่ได้ การออกไม่ยกเลิกคำขอเดิม การแก้ไขที่ยังไม่บันทึกในหน้านี้จะหาย";
+    if (wordUnresolved) {
+      exitDescription += " หากออก กรุณาเปิดแบบฟอร์มใหม่เพื่อตรวจสอบผลก่อนดำเนินการต่อ";
+    }
   }
 
   return (
@@ -804,7 +885,7 @@ const FormEditorRoute = () => {
             size="sm"
             type="button"
             onClick={() => requestAction("save")}
-            disabled={!canAct}
+            disabled={wordUnresolved ? !canCheckWord : !canAct}
           >
             {busy === "save" ? <Spinner /> : <Save size={15} />}
             {busy === "save" ? busyDraftActionLabel : draftActionLabel}
@@ -814,7 +895,9 @@ const FormEditorRoute = () => {
             size="sm"
             type="button"
             onClick={() => requestAction("publish")}
-            disabled={!canAct || editorDraftUnresolved}
+            disabled={
+              !canAct || editorDraftUnresolved || wordUnresolved !== null
+            }
           >
             {busy === "publish" ? <Spinner /> : <Send size={15} />}
             {busy === "publish" ? "กำลังเผยแพร่…" : "เผยแพร่"}
@@ -965,7 +1048,13 @@ const FormEditorRoute = () => {
         <span className="text-xs">· แนะนำให้ใช้คอมพิวเตอร์</span>
       </div>
       {canEditTemplate ? (
-        <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--line-strong)] bg-[var(--muted)] shadow-inner">
+        <div
+          className="overflow-hidden rounded-[var(--radius)] border border-[var(--line-strong)] bg-[var(--muted)] shadow-inner"
+          inert={
+            loadedForm.documentKind === "docx" &&
+            (busy !== null || wordUnresolved !== null)
+          }
+        >
           <OnlyOfficeEditor
             key={publicId}
             onBridgeMessage={handleEditorBridgeMessage}

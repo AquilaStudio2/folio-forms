@@ -87,6 +87,7 @@ interface DirtyStateBridgeMessage {
 interface TemplatePanelPendingMessage {
   bridgeId: string;
   pending: boolean;
+  saving?: boolean;
   source: "form-bridge";
   type: "template-panel-pending";
 }
@@ -172,6 +173,7 @@ export const parseTemplatePanelPendingMessage = (
   isRecord(value) &&
   value.bridgeId === bridgeId &&
   typeof value.pending === "boolean" &&
+  (value.saving === undefined || typeof value.saving === "boolean") &&
   value.source === "form-bridge" &&
   value.type === "template-panel-pending"
     ? (value as unknown as TemplatePanelPendingMessage)

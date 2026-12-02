@@ -215,7 +215,12 @@ export function createFields(options, office, bridge, panel, api) {
     const prefillPolicy = FIELD_RULE_POLICIES.includes(value.prefillPolicy)
       ? value.prefillPolicy
       : null;
-    if (!tag || typeof value.required !== "boolean" || !prefillPolicy) {
+    if (
+      !tag ||
+      (value.prefillPointer !== null && !prefillPointer) ||
+      typeof value.required !== "boolean" ||
+      !prefillPolicy
+    ) {
       return null;
     }
 
@@ -229,12 +234,14 @@ export function createFields(options, office, bridge, panel, api) {
 
   function fieldRulesFromResponse(payload) {
     if (!isRecord(payload) || !Array.isArray(payload.rules)) {
-      return [];
+      throw new Error("Invalid field rules response");
     }
 
-    return payload.rules
-      .map((rule) => normalizeFieldRule(rule))
-      .filter((rule) => rule !== null);
+    const rules = payload.rules.map(normalizeFieldRule);
+    if (rules.includes(null)) {
+      throw new Error("Invalid field rule");
+    }
+    return rules;
   }
 
   async function requestFieldApi(path, init) {
@@ -546,6 +553,11 @@ export function createFields(options, office, bridge, panel, api) {
     if (!selection?.controlKey || !selection.tag) {
       return { error: "ยังไม่ได้เลือกฟิลด์", ok: false };
     }
+    if (!selection.rulesLoaded) {
+      const error = "ยังโหลดนโยบายฟิลด์เดิมไม่สำเร็จ กรุณาโหลดนโยบายก่อนนำไปใช้";
+      panel.setPanelStatus(error, "error");
+      return { error, ok: false };
+    }
     const pictureSelection = isPictureSelection();
     clearPicturePrefillState();
     const { prefillPointer: overridePrefillPointer } = overrides ?? {};
@@ -585,6 +597,7 @@ export function createFields(options, office, bridge, panel, api) {
     const tagChanged = body.tag !== originalDocumentTag;
 
     fieldPanelState.saving = true;
+    bridge.setTemplatePanelPending(hasPendingPolicy(), true);
     panel.updateFieldPanel();
     try {
       const payload = await requestFieldApi(api.adminFormPath("field-rules"), {
@@ -603,9 +616,7 @@ export function createFields(options, office, bridge, panel, api) {
           }
         : normalizedRule;
       ++ruleWriteVersion;
-      if (policyDrafts.delete(selection.internalId) && !hasPendingPolicy()) {
-        bridge.setTemplatePanelPending(false);
-      }
+      policyDrafts.delete(selection.internalId);
       if (fieldPanelState.selection?.selectionId !== selectionId) {
         void loadFieldRules();
         return { ok: true, rule };
@@ -633,6 +644,7 @@ export function createFields(options, office, bridge, panel, api) {
       return { error: panel.panelErrorStatus("save"), ok: false };
     } finally {
       fieldPanelState.saving = false;
+      bridge.setTemplatePanelPending(hasPendingPolicy());
       panel.updateFieldPanel();
     }
   }
@@ -660,7 +672,7 @@ export function createFields(options, office, bridge, panel, api) {
       return { ok: true, selected: false };
     }
 
-    if (needsRulesRefresh) {
+    if (needsRulesRefresh || !fieldPanelState.selection.rulesLoaded) {
       await loadFieldRules();
     }
     return {

@@ -188,7 +188,7 @@ export const createAttachmentCategoryPopupRelay = ({
       }
       if (message.type === "ready") {
         if (
-          popup &&
+          isLive(popup) &&
           (popup !== event.source || instanceId !== message.instanceId)
         ) {
           return;

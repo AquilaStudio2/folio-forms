@@ -370,3 +370,38 @@ it("retires closed requests, validates display state and cancels a replaced comm
   });
   expect(replacement.receive).not.toHaveBeenCalled();
 });
+
+it("reconnects a reopened helper only after its pinned frame detaches", async () => {
+  render(<OnlyOfficeEditor configUrl="/config" title="Excel" />);
+  const office = (await screen.findByTitle(
+    "Category Office"
+  )) as HTMLIFrameElement;
+  const primary = child(office);
+  const previous = child(office);
+  const reopened = child(office);
+  const next = { ...popup, instanceId: "reopened" };
+  send(primary.source, { source: "form-bridge", type: "bridge-ready" });
+  send(previous.source, { ...popup, type: "ready" });
+  send(primary.source, primaryState("current"));
+  send(reopened.source, { ...next, type: "ready" });
+  expect(reopened.receive).not.toHaveBeenCalled();
+  previous.frame.remove();
+  send(reopened.source, { ...next, type: "ready" });
+  expect(reopened.receive).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      instanceId: "reopened",
+      requestId: "current",
+      type: "state",
+    }),
+    window.location.origin
+  );
+  primary.receive.mockClear();
+  send(previous.source, { ...popup, requestId: "current", type: "cancel" });
+  send(reopened.source, { ...popup, requestId: "current", type: "cancel" });
+  expect(primary.receive).not.toHaveBeenCalled();
+  send(reopened.source, { ...next, requestId: "current", type: "shown" });
+  expect(primary.receive).toHaveBeenLastCalledWith(
+    expect.objectContaining({ requestId: "current", type: "shown" }),
+    window.location.origin
+  );
+});
