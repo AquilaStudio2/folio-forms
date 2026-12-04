@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `f5f0f9928c3bed2bab2321094abbb7d47f139970`
+Commit: `d3677060395a264e60145984cd1244eeeee016c5`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -21,7 +21,7 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | `/admin/` | `apps/web/src/routes/admin/index.tsx:5` |
 | `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:304` |
 | `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:607` |
-| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:849` |
+| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:500` |
 | `/admin/results` | `apps/web/src/routes/admin/results.tsx:5` |
 | `/admin/storage-templates` | `apps/web/src/routes/admin/storage-templates.tsx:478` |
 | `/admin/users` | `apps/web/src/routes/admin/users.tsx:749` |

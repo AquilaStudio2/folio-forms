@@ -16,12 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_ORIGIN, SESSION_KEY } from "@/lib/api";
-import type {
-  AdminResult,
-  AttachmentFollowUp,
-  Role,
-  ResponseAttachmentCleanup,
-} from "@/lib/api";
+import type { AdminResult, Role, ResponseAttachmentCleanup } from "@/lib/api";
 import { routeTree } from "@/routeTree.gen";
 
 const result = (id = "11111111-1111-4111-8111-111111111111"): AdminResult => ({
@@ -49,7 +44,6 @@ let sessionRole: Role;
 let listResponse: () => Response | Promise<Response>;
 let detailOverride: Promise<Response> | null;
 let deleteOverride: (() => Response) | null;
-let attachmentFollowUps: AttachmentFollowUp[];
 let deletionOutcome: ResponseAttachmentCleanup;
 
 let requestedPage = 1;
@@ -102,7 +96,6 @@ beforeEach(() => {
   listResponse = () => Response.json(resultsPayload([result()]));
   detailOverride = null;
   deleteOverride = null;
-  attachmentFollowUps = [];
   deletionOutcome = { caseReference: null, state: "complete", warning: null };
   localStorage.setItem(SESSION_KEY, "results-reader-test-token");
   fetchMock.mockReset();
@@ -148,9 +141,6 @@ beforeEach(() => {
           revision: null,
         },
       });
-    }
-    if (pathname === "/api/admin/results/attachment-follow-up") {
-      return Response.json({ followUps: attachmentFollowUps });
     }
     if (pathname === "/api/admin/results") {
       requestedPage = Number(
@@ -891,141 +881,16 @@ describe("Fiscal year results search", () => {
   });
 });
 
-it.each([
-  ["admin", "legacy"],
-  ["viewer", "legacy"],
-  ["admin", "template"],
-  ["viewer", "template"],
-] as const)(
-  "%s can expand retained %s attachment tracking without reviving a deleted Response",
-  async (role, storageMode) => {
+it.each(["admin", "viewer"] as const)(
+  "%s can open results without the ECM attachment tracking panel",
+  async (role) => {
     sessionRole = role;
-    listResponse = () => Response.json(resultsPayload([]));
-    attachmentFollowUps = [
-      {
-        actorId: "original-owner",
-        canFence: false,
-        caseReference: "66666666-6666-4666-8666-666666666666",
-        checkpoint: "55555555-5555-4555-8555-555555555555",
-        createdAt: "2026-11-14T03:00:00.000Z",
-        documentKey: "original-canonical",
-        formId: "44444444-4444-4444-8444-444444444444",
-        formPublicId: "0123456789abcdef0123456789abcdef",
-        formTitle: "Retained file tracking",
-        generation: 1,
-        mutationHeld: true,
-        nextAction: "Admin เริ่มลบได้เฉพาะ receipt ที่ยืนยันแล้วและยังไม่เคยส่ง DELETE",
-        operationId: "22222222-2222-4222-8222-222222222222",
-        reason: "ยังไม่ได้บันทึกคำตอบใหม่ ต้องจัดการไฟล์รอบที่ยกเลิกให้ครบ",
-        responseDeleted: true,
-        responseId: "33333333-3333-4333-8333-333333333333",
-        state: "cleanup-pending",
-        versions: [
-          {
-            bindingId: "folio_attachment",
-            canDelete: true,
-            category: storageMode === "legacy" ? "หลักฐาน" : "",
-            cleanupState: "pending",
-            confirmedAt: null,
-            confirmedBy: null,
-            deleteAttemptedAt: null,
-            documentCategoryId: null,
-            documentNumber: "DOC",
-            evidence: null,
-            filename: "DOC-unique-หลักฐาน.TXT",
-            fiscalYear: storageMode === "legacy" ? "2570" : null,
-            generation: 2,
-            id: "66666666-6666-4666-8666-666666666666",
-            identityId: "66666666-6666-4666-8666-666666666666",
-            originalName: "original.TXT",
-            overwriteIdentityIds: [],
-            receivedAt: "2026-11-14T03:00:01.000Z",
-            referenced: false,
-            requestSettledAt: "2026-11-14T03:00:01.000Z",
-            rowIndex: 2,
-            sentAt: "2026-11-14T03:00:00.000Z",
-            sizeBytes: 49,
-            state: "received",
-            storageMode,
-            storageTemplateId: null,
-            tag: "items.proof",
-            templateName: storageMode === "template" ? "ก่อหนี้-4_ขยาย(45)" : null,
-          },
-        ],
-      },
-    ];
-    const user = userEvent.setup();
     await mount();
-    // JSDOM has no native modality; real-browser acceptance covers focus containment and restoration.
-    const nativeDialog = document.querySelector("dialog");
-    if (nativeDialog) {
-      nativeDialog.showModal = () => {
-        nativeDialog.open = true;
-      };
-      nativeDialog.close = () => {
-        nativeDialog.open = false;
-      };
-    }
-    const caseSearch = screen.getByRole("textbox", {
-      name: "รหัสติดตามการลบหรือ Operation",
-    });
-    await user.type(caseSearch, "66666666-6666-4666-8666-666666666666");
-    await user.click(await screen.findByText(/Retained file tracking —/u));
-    expect(screen.getByText(/ลบคำตอบแล้ว \(หลักฐานติดตามเท่านั้น\)/u)).toBeVisible();
+
+    expect(await screen.findByRole("link", { name: "เปิดอ่าน" })).toBeVisible();
     expect(
-      screen.getByRole("heading", { name: "items.proof / แถว 3 (index 2)" })
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        storageMode === "template"
-          ? /เลข: DOC \/ ปี: - \/ แม่แบบ: ก่อหนี้-4_ขยาย\(45\)/u
-          : /เลข: DOC \/ ปี: 2570 \/ หมวด: หลักฐาน/u
-      )
-    ).toBeVisible();
-    expect(screen.getByText(/^เริ่มส่ง:/u)).toHaveTextContent(
-      /เริ่มส่ง:.*\d{1,2}:\d{2}.*receipt:.*\d{1,2}:\d{2}/u
-    );
-    expect(
-      screen.queryByRole("link", { name: "เปิดอ่านคำตอบที่บันทึกไว้" })
+      screen.queryByRole("heading", { name: "ติดตามไฟล์แนบ ECM" })
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { exact: true, name: "เปิดอ่าน" })
-    ).not.toBeInTheDocument();
-    if (role === "admin") {
-      const deleteTrigger = screen.getByRole("button", {
-        name: "เริ่มลบไฟล์ค้างครั้งแรก",
-      });
-      await user.click(deleteTrigger);
-      const confirmation = screen.getByRole("dialog", {
-        name: "ยืนยันการลบไฟล์ค้างครั้งแรก",
-      });
-      expect(confirmation).toBeVisible();
-      fireEvent(confirmation, new Event("cancel", { cancelable: true }));
-      await waitFor(() =>
-        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-      );
-      expect(
-        fetchMock.mock.calls.filter(([input]) =>
-          new URL(String(input)).pathname.endsWith("/settle")
-        )
-      ).toHaveLength(0);
-      await user.click(deleteTrigger);
-      expect(screen.getByText(/ไฟล์ลบแล้วกู้คืนไม่ได้/u)).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "ยกเลิก" }));
-    } else {
-      expect(
-        screen.queryByRole("button", { name: "เริ่มลบไฟล์ค้างครั้งแรก" })
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: "หยุดรอบเดิมและติดตามผล" })
-      ).not.toBeInTheDocument();
-    }
-    await user.clear(caseSearch);
-    await user.type(caseSearch, "not-this-case");
-    expect(
-      screen.queryByText(/Retained file tracking —/u)
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("ไม่มีรายการติดตาม")).toBeVisible();
   }
 );
 

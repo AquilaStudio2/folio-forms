@@ -146,7 +146,7 @@ flowchart TD
         scalarAdmission -->|"ไม่พบและไม่มี active mutation"| scalarLease["rotate lease UUID; old sender เริ่มไม่ได้; คง File และ native edits"]
         scalarLease -->|"renew capability แล้วผู้ใช้กดบันทึกใหม่"| scalarCapture
         scalarPoll -->|"completed"| scalarResume
-        scalarAdmin --> followUp["Results เดิม:ขยาย trusted operation/version/slot/destination/time"]
+        scalarAdmin --> followUp["Follow-up API: อ่านหลักฐาน operation/version; ไม่เรียกจากหน้า Results"]
         followUp --> senderFence["Admin ที่มีสิทธิ์:หยุด dispatch/commit ของ batch เดิมด้วย generation fence"]
         senderFence --> remoteUnknown{"คำขอเดิมมี validated receipt หรือไม่"}
         remoteUnknown -->|"ไม่มี: restart/timeout/empty search ไม่ใช่ proof"| scalarHold
