@@ -2,6 +2,8 @@
 
 ทบทวนหน้า Results วันที่ 4 ธันวาคม 2026 จากฐาน `d367706`: เอาส่วนติดตามไฟล์แนบ ECM ออกจากรายการคำตอบของ Admin และ Viewer โดยคง API และคำเตือนการลบไฟล์เดิม ดู §§08–10
 
+ทบทวนการเพิ่มและลบแถว Excel วันที่ 3 ธันวาคม 2026 จากฐาน `d367706`: กฎตรวจชนิดของ Folio ต้องตามช่องที่เลื่อน ไม่ค้างที่พิกัดเดิม ดู §08 การเปลี่ยนแปลงไม่ซ่อม Draft หรือ Revision ที่บันทึกไปแล้วแบบย้อนหลัง
+
 ทบทวนจากฐาน `f5f0f9928c` วันที่ 2 ธันวาคม 2026: ทิ้งรายการตั้งค่า Excel ที่เลือกได้ในการกดครั้งเดียว และเพิ่ม log วินิจฉัยการโหลดหมวด DCM โดยคงผล HTTP และนโยบายไม่ส่งคำขอเดิมซ้ำ ดู §§05, 08
 
 ทบทวนการกู้รายการค้างของ Admin วันที่ 2 ธันวาคม 2026 บน `fix/admin-authoring-recovery` จากฐาน `22798a9` ดู §§05, 08 และ [สเปกและผลตรวจตามตั๋ว](../admin-authoring-recovery/spec.md) ขอบเขตไม่เปลี่ยน Published Template, Response หรือการอัปโหลดไฟล์ และยังไม่ยืนยันต้นเหตุที่หัวข้อเอกสารไม่ขึ้นตอนเปิดครั้งแรกในบางครั้ง
@@ -386,6 +388,8 @@ Initial Correction workspace clone ยังไม่มี attachment reference
 ทุก canonical Draft transition รวม implicit row/project save ย้าย references ไป document key ใหม่ใน transaction เดียว ไม่อาศัย reference ของ Draft เก่าที่ไม่ใช่ canonical แล้ว การ retire refs ไม่แตะ snapshot ที่ Submission/Correction/workspace/eligible Operation หรือ Draft อื่นยังใช้ และนับ surviving refs ทั่วระบบ การ acquire ref กับ deletion claim lock version row เดียวกัน จึง acquire ไปยัง deleting/deletion-unknown version ไม่ได้ Internal workspace/Correction completion รักษา canonical receipt ของ base revision และ references โดยไม่เริ่ม attachment writes
 
 Existing append และ delete-selected ยังคงพฤติกรรมของ ordinary tables เดิม สำหรับ attachment-aware transition server ตรวจ native snapshot เทียบ canonical workbook, ใช้ command ที่รองรับกับ Builder แล้ว resolve contract/output ใหม่ ตรวจ actual body count/column offsets และทุก surviving input cell ตาม old/new physical mapping ก่อน commit Canonical table objects เปลี่ยนเฉพาะ current `row_index`; `EcmAttachmentVersion.rowIndex` เก็บ immutable original upload position และไม่ถูก rewrite การเลื่อนแถวไม่ upload ใหม่ Reference lookup ใช้ nested table column data และ paired receipt เดิม ไม่ index root ด้วย dotted Tag
+
+เมื่อเพิ่มหรือลบแถว ระบบใช้ Named Range ก่อนและหลังคำสั่ง Builder เพื่อล้างกฎ Data Validation ของ Folio ที่พิกัดเดิม แล้วสร้างกฎตาม Named Range ปัจจุบัน ก่อนบันทึก workbook ดู [`engine.ts`](../../apps/server/src/documents/spreadsheets/engine.ts) และ [`validation.ts`](../../apps/server/src/documents/spreadsheets/validation.ts) ช่อง String ใต้ตารางจึงไม่รับกฎ Date เดิมที่พิกัดเดียวกัน ไม่ล้างกฎ Excel ที่ไม่ได้มาจาก Folio ทั้งชีต และไม่แก้ Draft หรือ Revision เก่าย้อนหลัง หาก Draft มีกฎที่ค้างจากหลายการเลื่อนก่อนแก้ ต้องตรวจพิกัดและซ่อมเป็นรายฉบับโดยรักษาคำตอบและประวัติเดิม
 
 ก่อน commit Draft/Submit/internal transition/Correction ที่เปลี่ยน attachment projections ระบบอ่านค่าของเซลล์และปลายทาง hyperlink จาก XLSX ผลลัพธ์ วัดกับ paired receipt และ physical row ที่เชื่อถือได้; ช่องที่เอาไฟล์ออกต้องว่างและไม่มีลิงก์. ถ้าตรวจไม่ผ่าน canonical เดิมยังอ่านได้ และคำขอ provider ที่ส่งไปแล้วต้องติดตามด้วย Operation เดิม ไม่ส่งซ้ำ.
 

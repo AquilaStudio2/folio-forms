@@ -416,13 +416,16 @@ export const mismatchedSpreadsheetDraftValidations = (
 export const applySpreadsheetValidation = (
   bytes: Uint8Array,
   bindings: SpreadsheetBindings,
-  draft?: { bindings: SpreadsheetBindings; workbook: SpreadsheetWorkbook }
+  previous?: {
+    bindings: SpreadsheetBindings;
+    workbook: Pick<SpreadsheetWorkbook, "names">;
+  }
 ): Uint8Array => {
   const workbook = readSpreadsheetWorkbook(bytes);
   const contract = resolveSpreadsheetContract(
     bindings,
     workbook,
-    Boolean(draft)
+    Boolean(previous)
   );
   const { archive } = workbook;
   const book = spreadsheetXmlTree(
@@ -683,8 +686,8 @@ export const applySpreadsheetValidation = (
   const sheet = spreadsheetXmlTree(
     templateArchiveText(archive, workbook.sheetPath)
   );
-  const retired = draft
-    ? validationPlacements(draft.bindings, draft.workbook.names).flatMap(
+  const retired = previous
+    ? validationPlacements(previous.bindings, previous.workbook.names).flatMap(
         ({ field, range }) => {
           if (!range || !generatesValidation(field)) {
             return [];
@@ -704,9 +707,9 @@ export const applySpreadsheetValidation = (
       )
     : [];
   removeValidationNodes(sheet, workbook.sheet, managed, retired);
-  for (const previous of spreadsheetXmlChildren(sheet, "dataValidations")) {
+  for (const existing of spreadsheetXmlChildren(sheet, "dataValidations")) {
     rules.children.unshift(
-      ...spreadsheetXmlChildren(previous, "dataValidation")
+      ...spreadsheetXmlChildren(existing, "dataValidation")
     );
   }
   sheet.children = sheet.children.filter(
