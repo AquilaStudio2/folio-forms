@@ -276,6 +276,7 @@ export function initializeSpreadsheet(options, setStatus) {
   let busy = false;
   let authoringActionInFlight = false;
   let pictureSavePending = false;
+  let responseActionInFlight = false;
   let authoringMismatch = false;
   let pendingRecovery = null;
   let recoveryRequestInFlight = false;
@@ -438,6 +439,7 @@ export function initializeSpreadsheet(options, setStatus) {
       );
     },
     setActionBusy: (value) => {
+      responseActionInFlight = value;
       busy = value || authoringActionInFlight;
       for (const item of buttons) {
         item.disabled = busy;
@@ -3121,13 +3123,13 @@ export function initializeSpreadsheet(options, setStatus) {
     let pictureReconciliation = null;
     let pictureTimer;
     let pictureGuardStopped = false;
-    const reconcilePictures = async (force = false) => {
+    const reconcilePictures = async (fresh = false) => {
       if (!pictureFrames.length) {
         return;
       }
       if (pictureReconciliation) {
         await pictureReconciliation;
-        if (!force) {
+        if (!fresh) {
           return;
         }
       }
@@ -3136,7 +3138,6 @@ export function initializeSpreadsheet(options, setStatus) {
         window.Asc.scope.folioSpreadsheetPictureReconcile = {
           frames: pictureFrames,
           observed: pictureObserved,
-          force,
           dataUrl: spreadsheetPicturePlaceholder.dataUrl,
         };
         try {
@@ -3184,7 +3185,12 @@ export function initializeSpreadsheet(options, setStatus) {
     const runResponseAction = operations.runAction;
     operations.runAction = async (...args) => {
       if (busy || pictureSavePending) {
-        setStatus("มีการดำเนินการของฟอร์มกำลังทำงานอยู่", "pending");
+        const detail = "มีการดำเนินการของฟอร์มกำลังทำงานอยู่ กรุณารอแล้วลองใหม่";
+        setStatus(detail, "pending");
+        // An admitted action owns its terminal acknowledgement, even while awaiting reload.
+        if (!pictureSavePending && !responseActionInFlight) {
+          bridge.notifyParent(args[0], "failed", undefined, undefined, detail);
+        }
         return { ok: false, ignored: true };
       }
       pictureSavePending = true;

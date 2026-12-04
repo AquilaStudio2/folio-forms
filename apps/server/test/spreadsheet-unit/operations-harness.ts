@@ -42,6 +42,19 @@ let calls = 0;
 let workerInput: Uint8Array | undefined;
 let workerOptions: Record<string, unknown> = {};
 let lockAgency = false;
+const pickerDocumentKey = "picker-document";
+const pickerLeaseId = "845694c8-54af-4711-8f24-81a2b7e45daf";
+const pickerSessionId = "8fab94c8-4deb-44af-9f24-81b2b7e45daf";
+const pickerSession = {
+  actorId: "picker-user",
+  documentKey: pickerDocumentKey,
+  formId: "form",
+  leaseId: pickerLeaseId,
+  names: ["Replacement project"],
+  status: "ready",
+  targetId: "response",
+  targetType: "response",
+};
 const form = {
   documentKind: "xlsx",
   templateDraft: {
@@ -81,13 +94,19 @@ mock.module("@onlyoffice/db", () => ({
         }),
     },
     form: { findUnique: () => Promise.resolve(form) },
+    pdmsProjectCatalogSession: {
+      findUnique: ({ where }: { where: { id: string } }) =>
+        Promise.resolve(where.id === pickerSessionId ? pickerSession : null),
+    },
     publishedTemplate: {
       findUnique: () => Promise.resolve({ objectKey: "published.xlsx" }),
     },
     response: {
       findUnique: () =>
         Promise.resolve({
+          draftDocumentKey: pickerDocumentKey,
           draftObjectKey: "trusted.xlsx",
+          id: "response",
           prefillSnapshot: { lockedFields: lockAgency ? { agency: true } : {} },
           publishedTemplateId: "published",
           status: "submitted",
@@ -139,6 +158,20 @@ mock.module("../../src/documents/spreadsheets/engine", () => ({
     workerInput = input;
     workerOptions = options;
     return Promise.resolve({ workbook: output });
+  },
+}));
+// Load after storage and environment mocks are registered.
+const uploadPoc = await import("../../src/documents/spreadsheets/upload-poc");
+let stubNativeAttachmentButtons = false;
+const validateNativeButtons = uploadPoc.validateSpreadsheetAttachmentButtons;
+mock.module("../../src/documents/spreadsheets/upload-poc", () => ({
+  ...uploadPoc,
+  validateSpreadsheetAttachmentButtons: (
+    ...args: Parameters<typeof validateNativeButtons>
+  ) => {
+    if (!stubNativeAttachmentButtons) {
+      validateNativeButtons(...args);
+    }
   },
 }));
 const { spreadsheetDraftFieldData, spreadsheetManifestFieldData } =
@@ -754,4 +787,228 @@ await assert.rejects(
     error.code === "invalid_template" &&
     /overlap/u.test(error.message)
 );
+const rowOperation = (action: "insert" | "delete", index: number) => ({
+  ...metadata("save-draft"),
+  spreadsheetRowChange: { action, index },
+});
+manifestRows = spreadsheetManifestFieldData(bindings);
+const deleteSnapshot = (
+  sideCells: {
+    address: string;
+    value?: string;
+    formula?: string;
+    style?: number;
+  }[] = [],
+  merges?: string[]
+) =>
+  fixtureWorkbook({
+    cells: [
+      { address: "C4", value: "First" },
+      { address: "C5", value: "Second" },
+      ...sideCells,
+      { address: "F10", value: "Footer" },
+    ],
+    merges,
+  });
+const blockedDelete = (error: unknown) =>
+  error instanceof Error &&
+  "code" in error &&
+  error.code === "spreadsheet_row_delete_unsafe" &&
+  /แถว/u.test(error.message);
+for (const unsafe of [
+  deleteSnapshot([{ address: "F5", value: "Side note" }]),
+  deleteSnapshot([{ address: "F5", formula: '""' }]),
+  deleteSnapshot([], ["A1:B1", "F4:F6"]),
+  mutatePart(deleteSnapshot(), "xl/worksheets/sheet1.xml", (xml) =>
+    xml.replace(
+      "</worksheet>",
+      '<hyperlinks><hyperlink ref="F5" location="F10"/></hyperlinks></worksheet>'
+    )
+  ),
+  mutatePart(deleteSnapshot(), "xl/workbook.xml", (xml) =>
+    xml.replace("$D$1", "$F$5")
+  ),
+]) {
+  savedBase = unsafe;
+  const before = calls;
+  const operation = rowOperation("delete", 1);
+  // oxlint-disable-next-line no-await-in-loop -- Each case sets a different trusted artifact.
+  await assert.rejects(
+    prepareSpreadsheetOperation(operation, unsafe, heartbeat, () => {
+      throw new Error("Unsafe delete reached attachment preparation");
+    }),
+    blockedDelete
+  );
+  assert.equal(calls, before);
+  assert.equal("data" in operation, false);
+}
+const drawingOnDeleteRow = mutatePart(adminMoved, adminDrawingPath, (xml) =>
+  xml.replace("<xdr:row>2</xdr:row>", "<xdr:row>4</xdr:row>")
+);
+savedBase = drawingOnDeleteRow;
+await assert.rejects(
+  prepareSpreadsheetOperation(
+    rowOperation("delete", 1),
+    drawingOnDeleteRow,
+    heartbeat
+  ),
+  blockedDelete
+);
+savedBase = deleteSnapshot([{ address: "F5", style: 1 }]);
+output = fixtureWorkbook({
+  cells: [
+    { address: "C4", value: "First" },
+    { address: "F9", value: "Footer" },
+  ],
+  names: {
+    folio_agency: "'Form'!$A$1:$B$1",
+    folio_body: "'Form'!$A$4:$D$7",
+    folio_date: "'Form'!$D$1",
+  },
+});
+const deleted = readSpreadsheetWorkbook(
+  await prepareSpreadsheetOperation(
+    rowOperation("delete", 1),
+    savedBase,
+    heartbeat
+  )
+);
+assert.equal(deleted.cells.get("C4")?.value, "First");
+assert.equal(deleted.cells.get("C5")?.value ?? null, null);
+assert.equal(deleted.cells.get("F9")?.value, "Footer");
+
+const pickerBindings = spreadsheetBindingSchema.parse({
+  ...bindings,
+  fields: bindings.fields.map((field) =>
+    field.key === "agency"
+      ? { ...field, attachment: { category: "Test", mode: "legacy" } }
+      : field
+  ),
+  table: {
+    ...bindings.table,
+    columns: bindings.table?.columns.map((column) =>
+      column.key === "note"
+        ? { ...column, source: "pdms-project-name", type: "dropdown" }
+        : column
+    ),
+  },
+});
+manifestRows = spreadsheetManifestFieldData(pickerBindings);
+stubNativeAttachmentButtons = true;
+const pickerWorkbook = (
+  lastRow: number,
+  row: number,
+  project: string,
+  quantity = 7
+) =>
+  fixtureWorkbook({
+    cells: [
+      { address: `A${row}`, value: quantity },
+      { address: `C${row}`, value: project },
+    ],
+    names: {
+      folio_agency: "'Form'!$A$1:$B$1",
+      folio_body: `'Form'!$A$4:$D$${lastRow}`,
+      folio_date: "'Form'!$D$1",
+    },
+  });
+savedBase = pickerWorkbook(8, 5, "Established project");
+for (const [action, index, lastRow, newRow] of [
+  ["insert", 5, 9, 5],
+  ["delete", 0, 7, 4],
+] as const) {
+  output = pickerWorkbook(lastRow, newRow, "Established project");
+  const operation: OperationMetadata = rowOperation(action, index);
+  const saved = readSpreadsheetWorkbook(
+    // oxlint-disable-next-line no-await-in-loop -- Each case sets a different Builder result.
+    await prepareSpreadsheetOperation(operation, savedBase, heartbeat)
+  );
+  assert.equal(saved.cells.get(`C${newRow}`)?.value, "Established project");
+  assert.deepEqual(operation.attachmentTransition, {
+    fromDocumentKey: pickerDocumentKey,
+    newRowCount: lastRow - 3,
+    oldRowCount: 5,
+    rowMapping: action === "insert" ? [0, 1, 2, 3, 4] : [null, 0, 1, 2, 3],
+    tableBindingId: "folio_table",
+    toDocumentKey: pickerDocumentKey,
+  });
+}
+const unprovenMapping = (error: unknown) =>
+  error instanceof Error &&
+  "code" in error &&
+  error.code === "attachment_row_mapping_unproven";
+for (const wrongOutput of [
+  pickerWorkbook(7, 4, "Unselected project"),
+  pickerWorkbook(7, 4, "Established project", 8),
+  mutatePart(
+    pickerWorkbook(7, 4, "Established project"),
+    "xl/worksheets/sheet1.xml",
+    (xml) =>
+      xml.replace(
+        /<c r="C4"[^>]*>.*?<\/c>/u,
+        '<c r="C4" t="str"><f>"Established project"</f><v>Established project</v></c>'
+      )
+  ),
+]) {
+  output = wrongOutput;
+  // oxlint-disable-next-line no-await-in-loop -- Each case sets a different Builder result.
+  await assert.rejects(
+    prepareSpreadsheetOperation(
+      rowOperation("delete", 0),
+      savedBase,
+      heartbeat
+    ),
+    unprovenMapping
+  );
+}
+const pickerSelection: OperationMetadata = {
+  ...rowOperation("delete", 0),
+  pdmsCatalogSessionId: pickerSessionId,
+  pdmsSelection: {
+    actorId: pickerSession.actorId,
+    bindingId: "folio_note",
+    documentKey: pickerDocumentKey,
+    leaseId: pickerLeaseId,
+    name: "Replacement project",
+    row: { documentKey: pickerDocumentKey, index: 1 },
+    sessionId: pickerSessionId,
+  },
+};
+output = pickerWorkbook(7, 4, "Replacement project");
+const replacedProject = readSpreadsheetWorkbook(
+  await prepareSpreadsheetOperation(pickerSelection, savedBase, heartbeat)
+);
+assert.equal(replacedProject.cells.get("C4")?.value, "Replacement project");
+assert.ok(
+  (
+    workerOptions.values as {
+      address: string;
+      text?: boolean;
+      value: unknown;
+    }[]
+  ).some(
+    (cell) =>
+      cell.address === "C5" && cell.text && cell.value === "Replacement project"
+  )
+);
+await assert.rejects(
+  prepareSpreadsheetOperation(
+    rowOperation("delete", 0),
+    pickerWorkbook(8, 5, "Unselected client project"),
+    heartbeat
+  ),
+  /protected cell was changed: C5/u
+);
+await assert.rejects(
+  prepareSpreadsheetOperation(
+    { ...pickerSelection, pdmsCatalogSessionId: "stale" },
+    savedBase,
+    heartbeat
+  ),
+  (error: unknown) =>
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "pdms_selection_stale"
+);
+
 process.stdout.write("operations boundary passed\n");

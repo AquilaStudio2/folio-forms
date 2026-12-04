@@ -124,6 +124,8 @@ Smoke ผ่าน Bun HTTP listener จริง: AI endpoints เดิมท�
 
 บนหน้ากรอก Excel ปุ่ม **ดาวน์โหลด Excel** และ **ดาวน์โหลด PDF** ให้สำเนาจากสมุดงานที่กำลังเปิด รวมค่าที่เพิ่งแก้ การกลับมาเปิดร่างใน Folio ใช้ค่าจากการบันทึก Draft ที่สำเร็จครั้งล่าสุด
 
+เมื่อดาวน์โหลด Excel/PDF และเปลี่ยนรูปในเวลาใกล้กัน ตัวแก้ไขทำคำสั่งทีละชุด จึงไม่ใช้การตอบกลับของคำสั่งหนึ่งกับอีกคำสั่ง สำเนาสะท้อนสถานะ ณ ตอนจับภาพสมุดงาน ไม่รวมรูปที่ยังประมวลผลไม่เสร็จในตอนนั้น การเปิด Draft ที่มีรูปและกรอบรูปอยู่ถูกตำแหน่งไม่ทำให้ขึ้นว่ามีการแก้ไข หากกด Save Draft หรือ Submit ขณะกำลังโหลดรูปและคำสั่งยังไม่เริ่ม ระบบแจ้งให้รอแล้วกดใหม่
+
 <p><a href="#section-15">อ่านโฟลวบันทึกและเปิดกลับ</a> · <a href="#section-16">สถานะ Form</a> · <a href="#section-17">สถานะคำตอบ</a> · <a href="#section-21">สถานะทั้งหมด</a> · <a href="#section-22">ตัวอย่างใช้งานข้ามวัน</a></p>
 
 ## 01 ภาพรวมตั้งแต่เข้าระบบจนอ่านผล
@@ -389,6 +391,8 @@ Initial Correction workspace clone ยังไม่มี attachment reference
 
 Existing append และ delete-selected ยังคงพฤติกรรมของ ordinary tables เดิม สำหรับ attachment-aware transition server ตรวจ native snapshot เทียบ canonical workbook, ใช้ command ที่รองรับกับ Builder แล้ว resolve contract/output ใหม่ ตรวจ actual body count/column offsets และทุก surviving input cell ตาม old/new physical mapping ก่อน commit Canonical table objects เปลี่ยนเฉพาะ current `row_index`; `EcmAttachmentVersion.rowIndex` เก็บ immutable original upload position และไม่ถูก rewrite การเลื่อนแถวไม่ upload ใหม่ Reference lookup ใช้ nested table column data และ paired receipt เดิม ไม่ index root ด้วย dotted Tag
 
+การตรวจหลังเลื่อนแถวต้องรักษาค่าโครงการ PDMS เดิมของแถวที่เหลือ แม้คอลัมน์นั้นไม่อยู่ในรายการช่องที่พิมพ์ได้และฟอร์มมีไฟล์แนบ ใช้ค่าโครงการใหม่เฉพาะเมื่อการเลือกได้รับการยืนยัน ไม่ใช้ค่าว่างแทนโครงการที่บันทึกไว้แล้ว
+
 เมื่อเพิ่มหรือลบแถว ระบบใช้ Named Range ก่อนและหลังคำสั่ง Builder เพื่อล้างกฎ Data Validation ของ Folio ที่พิกัดเดิม แล้วสร้างกฎตาม Named Range ปัจจุบัน ก่อนบันทึก workbook ดู [`engine.ts`](../../apps/server/src/documents/spreadsheets/engine.ts) และ [`validation.ts`](../../apps/server/src/documents/spreadsheets/validation.ts) ช่อง String ใต้ตารางจึงไม่รับกฎ Date เดิมที่พิกัดเดียวกัน ไม่ล้างกฎ Excel ที่ไม่ได้มาจาก Folio ทั้งชีต และไม่แก้ Draft หรือ Revision เก่าย้อนหลัง หาก Draft มีกฎที่ค้างจากหลายการเลื่อนก่อนแก้ ต้องตรวจพิกัดและซ่อมเป็นรายฉบับโดยรักษาคำตอบและประวัติเดิม
 
 ก่อน commit Draft/Submit/internal transition/Correction ที่เปลี่ยน attachment projections ระบบอ่านค่าของเซลล์และปลายทาง hyperlink จาก XLSX ผลลัพธ์ วัดกับ paired receipt และ physical row ที่เชื่อถือได้; ช่องที่เอาไฟล์ออกต้องว่างและไม่มีลิงก์. ถ้าตรวจไม่ผ่าน canonical เดิมยังอ่านได้ และคำขอ provider ที่ส่งไปแล้วต้องติดตามด้วย Operation เดิม ไม่ส่งซ้ำ.
@@ -400,6 +404,8 @@ Existing append และ delete-selected ยังคงพฤติกรร�
 Completed Operation ส่ง `attachmentTransition` ที่มี from/to canonical document keys, table binding, old/new row counts และ row mapping Host ตรวจ proof ก่อน remount แล้วย้าย keys ของ pending Files/removals/validation errors โดยคง File object เดิม รวมกรณี append และการลบแถวอื่น การลบแถวที่มี pending slot ถูกหยุดก่อนเริ่มคำสั่ง Scope/document/contract ที่เปลี่ยนโดยไม่มี proof หยุดและรักษา selections ไม่ล้าง pending หรือเสนอ force reload Internal transitions ไม่เริ่ม ECM writes แม้ retire saved reference; cleanup-only record รอติดตามโดย authorized operator ไม่อาศัย upload batch เป็นเงื่อนไขว่ามีงานค้าง
 
 Minimum-one-row ใช้กับทุก XLSX repeating table ทั้ง ordinary/no-attachment, old PoC และ durable legacy/template ไม่ใช่แค่ branch ที่มีไฟล์แนบ Server อ่าน body ของ trusted saved document ก่อนเรียก worker; builder มี guard ก่อน clear/write และ full transition ตรวจจำนวนแถวทั้งมี/ไม่มี attachment เมื่อเหลือหนึ่งแถว delete-selected disabled พร้อมเหตุผล การเรียกข้าม UI/stale/race ต้องไม่ล้าง values, formulas/validation, buttons, JSON/references, pending state หรือ revision ไม่มี clear-last-row/confirmation ใหม่ และไม่เพิ่ม row controls ใน Correction
+
+ลบแถวที่เลือกได้เมื่อไม่ทำให้เนื้อหานอกตารางในแถวเดียวกันหาย ระบบปฏิเสธก่อนเปลี่ยนเอกสารหากการลบจะกระทบข้อมูลต้นแบบข้างตาราง Draft เดิมยังเปิดได้ เนื้อหาด้านล่างคนละแถวเลื่อนขึ้นตามปกติเมื่อการลบผ่าน
 
 Configured attachment cell values/hyperlinks เป็น protected projection ไม่ใช่ช่องพิมพ์หรือหลักฐาน ownership ส่วน managed OLE ที่ผ่าน native identity/anchor checks ยังเปิดเลือกไฟล์ได้โดยไม่ปลด worksheet และคง noMove/noResize Native sheet มี explicit sort/autofilter และ structural barriers; ก่อน prepare/upload ตรวจ protection/style/binding/merge/sort evidence ที่เกี่ยวข้อง ไม่ยืนยัน file identity จาก row count เท่ากัน Ordinary inputs และ old Published PoC text/URL semantics คงเดิม Hidden/zero-geometry และ keyboard/gesture combinations ต้องมี actual native proof ของตน ไม่ถือ disabled ribbon เป็น proof ของทุก shortcut
 
@@ -760,6 +766,8 @@ XLSX Correction เปิดปุ่ม PoC ที่ตรวจ binding/mappi
 ## 22 ตัวอย่างใช้งานจริงตั้งแต่วันสร้างจนกลับมากรอกต่อ
 
 ![diagram](./system-map-22.svg)
+
+เมื่อ Submit สำเร็จ หน้า Fill แจ้งผลการส่งทันที แม้เปิดคำตอบรอบใหม่ไม่สำเร็จ ผู้กรอกกดลองเปิดคำตอบใหม่ได้โดยไม่ส่งรอบเดิมซ้ำ
 
 | คำถามระหว่างใช้งาน | คำตอบตาม flow ปัจจุบัน |
 | --- | --- |

@@ -1012,6 +1012,7 @@ test("runs correction saves with a reason and correction endpoint", async () => 
       completedOperation({ correctionId: "correction-1", revision: 1 }),
     ],
   });
+  await flushPlugin();
   expect(harness.methodCalls).toContain("SetEditingRestrictions");
   const restrictionsBeforeReady = harness.methodCalls.filter(
     (method) => method === "SetEditingRestrictions"

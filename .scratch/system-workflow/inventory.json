@@ -1,7 +1,7 @@
 {
-  "commit": "b49676cf4d399390241943035562ef0d50a76488",
-  "branch": "fix/xlsx-row-validation",
-  "source_fingerprint": "9c55264e358c7b4a96d9577d8af940369400aec459092a54094ab16fce56f4d6",
+  "commit": "3eae88e9cfafc9e564b55ad815d2daafe534ad5e",
+  "branch": "main",
+  "source_fingerprint": "ed7c5ec6ae08778c963f60da0bda5fad7b2f49090744f0c8b13e80bc3525789a",
   "source_files": 316,
   "pages": [
     {
@@ -97,7 +97,7 @@
     {
       "route": "/forms/$publicId/fill",
       "file": "apps/web/src/routes/forms/$publicId/fill.tsx",
-      "line": 1414
+      "line": 1467
     },
     {
       "route": "/forms/$publicId/submissions",
