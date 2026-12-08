@@ -10,6 +10,7 @@ import {
   onlyOfficeFieldDisplayMetadata,
   normalizeOnlyOfficeDisplayValue,
 } from "../documents/office-values";
+import type { SpreadsheetBindings } from "../documents/spreadsheets/contract";
 import { fail } from "../http/errors";
 import { jsonRecord } from "../http/input";
 import type {
@@ -19,7 +20,7 @@ import type {
 } from "../model-types";
 import { handoffUnavailable } from "../prefill/input";
 import { readObject } from "../storage";
-import { isValidDateFieldValue } from "./date-value";
+import { isValidDateFieldValue, spreadsheetAnswerDateIso } from "./date-value";
 
 export const maxResponseDataBytes = 256 * 1024;
 const maxResponseTextLength = 10_000;
@@ -30,7 +31,8 @@ export function jsonValue(value: unknown): Prisma.InputJsonValue {
 
 export function manifestFieldValueMatches(
   field: { options: unknown; type: FieldType },
-  value: unknown
+  value: unknown,
+  spreadsheet = false
 ): boolean {
   if (field.type === FieldType.checkbox) {
     return typeof value === "boolean";
@@ -48,7 +50,12 @@ export function manifestFieldValueMatches(
     return typeof value === "string" && optionValues.includes(value);
   }
   if (field.type === FieldType.date) {
-    return typeof value === "string" && isValidDateFieldValue(value);
+    return (
+      typeof value === "string" &&
+      (spreadsheet
+        ? spreadsheetAnswerDateIso(value) !== null
+        : isValidDateFieldValue(value))
+    );
   }
   if (field.type === FieldType.combo || field.type === FieldType.text) {
     return typeof value === "string" && value.length <= maxResponseTextLength;
@@ -203,7 +210,11 @@ export async function normalizeResponseData(
 
   for (const [fieldTag, value] of Object.entries(data)) {
     const field = fieldsByTag.get(fieldTag);
-    if (field && value !== null && !manifestFieldValueMatches(field, value)) {
+    if (
+      field &&
+      value !== null &&
+      !manifestFieldValueMatches(field, value, form.documentKind === "xlsx")
+    ) {
       fail(
         422,
         "invalid_response_data",
@@ -277,12 +288,46 @@ export function requireCurrentFillMethod(
 }
 export function changedResponseData(
   previous: JsonRecord,
-  next: JsonRecord
+  next: JsonRecord,
+  bindings?: SpreadsheetBindings
 ): JsonRecord {
+  const dateKeys = new Set(
+    bindings?.fields.filter(({ type }) => type === "date").map(({ key }) => key)
+  );
+  const table = bindings?.table;
+  const dateColumns =
+    table?.columns.filter(({ type }) => type === "date") ?? [];
+  const compare = (key: string, value: unknown): unknown => {
+    if (dateKeys.has(key) && typeof value === "string") {
+      return spreadsheetAnswerDateIso(value) ?? value;
+    }
+    if (key === table?.key && dateColumns.length && Array.isArray(value)) {
+      return value.map((row) => {
+        if (!row || typeof row !== "object") {
+          return row;
+        }
+        const copy = { ...row };
+        for (const column of dateColumns) {
+          const date = copy[column.key];
+          if (typeof date === "string") {
+            copy[column.key] = spreadsheetAnswerDateIso(date) ?? date;
+          }
+        }
+        return copy;
+      });
+    }
+    return value;
+  };
   const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
   return Object.fromEntries(
     [...keys]
-      .filter((key) => !isDeepStrictEqual(previous[key], next[key]))
+      .filter(
+        (key) =>
+          !isDeepStrictEqual(
+            compare(key, previous[key]),
+            compare(key, next[key])
+          )
+      )
       .map((key) => [key, next[key] ?? null])
   );
 }

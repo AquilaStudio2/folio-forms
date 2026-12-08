@@ -302,6 +302,8 @@ The plugin applies prefill through ONLYOFFICE's command API, then restricts resp
 
 Dropdown edits preserve native validation after saving a Template Draft, reopening it, and adding more options, for both scalar Fields and repeating-table columns. Long lists and choices containing commas, quotes, Thai text, or a leading `=` use protected hidden helper ranges when needed. Identical option lists share immutable storage; successful Template Draft saves reclaim only provably unused Folio-owned helper data in the saved copy. Live undo/rollback data remains available until the saved document replaces the editor session.
 
+When filling or correcting an XLSX in Folio, click an editable Dropdown or TRUE/FALSE cell (or its arrow) to open the native list. Select a value instead of typing. Click another cell once to dismiss the list and move there, or press Escape to dismiss it without moving. These interactions apply in Folio, not to a downloaded file opened in another spreadsheet editor.
+
 The panel still requires Add/Update, then saving the field settings, then saving the Template Draft. Add splits commas, semicolons, and newlines and trims input; preserving already-defined literal option values in helper storage does not add quoted-CSV parsing to that input.
 
 Table columns have stable workbook names derived from their binding IDs. Inserting or moving columns updates their offsets from those names, including before save and publication; deleted, missing, or ambiguous tracked columns are rejected instead of silently mapping a neighboring column. Newly inserted columns remain unmapped: the current panel edits existing column bindings and does not support adding a new column binding to an existing table. Preservation of native column grouping, merged headers, freeze panes, and column widths is covered by runtime regression tests.
@@ -705,7 +707,7 @@ Saved project cells also display a small teal dropdown arrow at their right edge
 
 For host development with `bun run dev`, configure PDMS credentials in `apps/server/.env`; Compose uses the root `.env`.
 
-The local comparison fixture places a native dropdown at **B7** and the live source picker at **H7**. The native dropdown uses a frozen name list and permits direct entry of a listed name. It is a comparison fixture, not a replacement for the live source or its input restrictions. Run these commands from `apps/server` with the local environment loaded:
+The local comparison fixture places a native dropdown at **B7** and the live source picker at **H7**. B7 offers a fixed list; H7 searches the live source. Run these commands from `apps/server` with the local environment loaded:
 
 ```sh
 PDMS_COMPARE_CREATE_LOCAL=1 bun test/prototypes/pdms-picker/compare.ts

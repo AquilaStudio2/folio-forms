@@ -75,6 +75,7 @@ export interface EditorConfig {
   };
   config?: Record<string, unknown>;
   editorUrl?: string;
+  spreadsheetDraftIssues?: { address: string; message: string }[];
   [key: string]: unknown;
 }
 
@@ -239,6 +240,7 @@ const isValidAttachmentTransition = (value: unknown): boolean =>
 const isValidOperationResult = (value: Record<string, unknown>): boolean =>
   (value.submissionId === undefined ||
     typeof value.submissionId === "string") &&
+  (value.publicId === undefined || isNonEmptyString(value.publicId)) &&
   (value.documentKey === undefined || isNonEmptyString(value.documentKey)) &&
   (value.editorSessionPreserved === undefined ||
     typeof value.editorSessionPreserved === "boolean") &&
@@ -302,6 +304,7 @@ interface EditorOperationBridgeMessage {
       documentKey?: string;
       attachmentTransition?: unknown;
       editorSessionPreserved?: boolean;
+      publicId?: string;
       submissionId?: string;
     };
   };

@@ -350,16 +350,18 @@ export function createBridge(options, office, callbacks) {
     }
   }
 
-  async function sendWorkbookCapture(requestId) {
+  async function sendWorkbookCapture({ requestId }) {
     let snapshotUrl;
+    let captureError;
     try {
-      snapshotUrl = await office.captureWorkbook();
-    } catch {
-      // Reply without a URL if native input or snapshot creation failed.
+      snapshotUrl = await callbacks.captureWorkbook();
+    } catch (error) {
+      captureError = errorMessage(error);
     }
     try {
       postBridgeMessage({
         requestId,
+        error: captureError,
         snapshotUrl,
         source: BRIDGE_MESSAGE_SOURCE,
         type: "workbook-capture",
@@ -462,11 +464,13 @@ export function createBridge(options, office, callbacks) {
     if (message.type === "capture-workbook") {
       if (
         options.documentKind === "xlsx" &&
-        (options.action === ACTIONS.FILL || options.action === ACTIONS.DRAFT) &&
+        [ACTIONS.FILL, ACTIONS.DRAFT, ACTIONS.CORRECTION].includes(
+          options.action
+        ) &&
         typeof message.requestId === "string" &&
         message.requestId.length > 0
       ) {
-        void sendWorkbookCapture(message.requestId);
+        void sendWorkbookCapture(message);
       }
       return;
     }
@@ -569,7 +573,6 @@ export function createBridge(options, office, callbacks) {
     flushEditorChanges,
     notifyParent,
     retainCompletedEditor,
-    postBridgeMessage,
     requestActionCapability,
     sendFieldSelection,
     setDirtyState,

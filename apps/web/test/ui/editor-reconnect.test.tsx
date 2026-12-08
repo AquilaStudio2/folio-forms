@@ -1,15 +1,25 @@
 // oxlint-disable max-classes-per-file -- Each native-editor lifecycle fixture implements the SDK constructor.
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { createRef, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OnlyOfficeEditor } from "@/components/onlyoffice-editor";
-import type { CaptureWorkbook } from "@/features/onlyoffice/editor-protocol";
+import type {
+  CaptureWorkbook,
+  EditorConfig,
+} from "@/features/onlyoffice/editor-protocol";
 import type * as ApiModule from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import { createDeferred } from "@/lib/form-lifecycle";
 
 const transport = vi.hoisted(() => ({
+  blob: vi.fn(),
   get: vi.fn(),
   post: vi.fn(),
   postForm: vi.fn(),
@@ -22,6 +32,7 @@ vi.mock("@/lib/api", async (original) => ({
   apiGet: transport.get,
   apiPost: transport.post,
   apiPostFormData: transport.postForm,
+  requestBlob: transport.blob,
   waitForOperation: transport.wait,
 }));
 const config = () => ({
@@ -60,6 +71,7 @@ const exportConfig = (documentKey: string, leaseId: string) => ({
 let documentStateChanged: ((event: { data: boolean }) => void) | undefined;
 beforeEach(() => {
   sessionStorage.clear();
+  transport.blob.mockReset();
   transport.get.mockReset().mockResolvedValue(config());
   transport.post.mockReset();
   transport.postForm.mockReset();
@@ -125,9 +137,12 @@ const captureSnapshot = (
 ) => {
   const result = capture();
   const request = plugin.send.mock.lastCall?.[0];
-  expect(request).toEqual(
-    expect.objectContaining({ type: "capture-workbook" })
-  );
+  expect(request).toEqual({
+    bridgeId: "editor-bridge",
+    requestId: expect.any(String),
+    source: "folio-parent",
+    type: "capture-workbook",
+  });
   send(plugin.source, {
     requestId: request.requestId,
     snapshotUrl,
@@ -135,6 +150,74 @@ const captureSnapshot = (
   });
   return result;
 };
+
+it.each(["save-draft", "save-correction"] as const)(
+  "previews a native workbook snapshot without covering the editor for %s",
+  async (saveAction) => {
+    const base = exportConfig("document", "editor-lease");
+    transport.get.mockResolvedValue({
+      ...base,
+      bridge: {
+        ...base.bridge,
+        uploadPoc: { responseId: "response", scopeIdentity: "actor/response" },
+      },
+    });
+    transport.blob.mockResolvedValue(
+      new Blob(["pdf"], { type: "application/pdf" })
+    );
+    const dirty = vi.fn();
+    render(
+      <OnlyOfficeEditor
+        configUrl="/editor-config"
+        onDirtyChange={dirty}
+        saveAction={saveAction}
+        title="Excel"
+      />
+    );
+    const native =
+      await screen.findByTitle<HTMLIFrameElement>("Office sandbox");
+    const surface = native.closest("[id$='-surface']");
+    expect(surface).not.toBeNull();
+    const plugin = pluginFrame(native);
+    send(plugin.source, { type: "bridge-ready" });
+    act(() => documentStateChanged?.({ data: true }));
+    expect(dirty).toHaveBeenCalledWith(true);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "ดูตัวอย่างก่อนบันทึก" })
+    );
+    const request = plugin.send.mock.lastCall?.[0];
+    expect(request).toEqual({
+      bridgeId: "editor-bridge",
+      requestId: expect.any(String),
+      source: "folio-parent",
+      type: "capture-workbook",
+    });
+    const snapshotUrl = "https://office.test/native.xlsx";
+    send(plugin.source, {
+      requestId: request.requestId,
+      snapshotUrl,
+      type: "workbook-capture",
+    });
+
+    const preview = await screen.findByTitle("ตัวอย่างก่อนบันทึกแบบอ่านอย่างเดียว");
+    expect(surface).not.toContainElement(preview);
+    expect(transport.blob).toHaveBeenCalledWith(
+      "/api/responses/response/editor-export/pdf",
+      expect.objectContaining({
+        body: JSON.stringify({ snapshotUrl }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Editor-Capability": "capability-editor-lease",
+        },
+        method: "POST",
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "ปิดตัวอย่าง" }));
+    expect(preview).not.toBeInTheDocument();
+    expect(screen.getByTitle("Office sandbox")).toBe(native);
+  }
+);
 it("shows saved attachment routing pending without blocking the editor", async () => {
   transport.get.mockResolvedValue({
     ...config(),
@@ -160,6 +243,95 @@ it("hides attachment routing instructions while the prior provider outcome is he
 
   await screen.findByText("ยังตรวจผลไฟล์แนบรอบเดิมไม่ได้ ห้ามส่งซ้ำ");
   expect(screen.queryByText(/ไฟล์แนบที่บันทึกไว้ยังอยู่ที่ปลายทางเดิม/u)).toBeNull();
+});
+
+const draftIssues = [
+  { address: "Sheet1!B2", message: "กรุณาเลือกค่าจากรายการ" },
+  { address: "Sheet1!D7", message: "กรุณากรอกวันที่ที่ถูกต้อง" },
+];
+const draftIssueTitle = "พบข้อมูลที่ไม่ถูกต้องในไฟล์ Excel ฉบับร่างที่บันทึกไว้";
+
+it("lists all saved draft issues outside the editor without another request", async () => {
+  transport.get.mockResolvedValue({
+    ...exportConfig("draft", "lease"),
+    spreadsheetDraftIssues: draftIssues,
+  });
+  render(<OnlyOfficeEditor configUrl="/editor-config" title="Excel" />);
+  const warning = await screen.findByRole("status", { name: draftIssueTitle });
+  const office = await screen.findByTitle("Office sandbox");
+  expect(warning).not.toContainElement(office);
+  expect(warning).toHaveTextContent("ไม่รวมการแก้ไขในหน้านี้");
+  expect(warning).toHaveTextContent("Sheet1!B2: กรุณาเลือกค่าจากรายการ");
+  expect(warning).toHaveTextContent("Sheet1!D7: กรุณากรอกวันที่ที่ถูกต้อง");
+  expect(transport.get).toHaveBeenCalledOnce();
+});
+
+it.each([{ issues: undefined }, { issues: [] }])(
+  "omits the warning for a clean draft ($issues)",
+  async ({ issues }) => {
+    transport.get.mockResolvedValue({
+      ...exportConfig("draft", "lease"),
+      spreadsheetDraftIssues: issues,
+    });
+    render(<OnlyOfficeEditor configUrl="/editor-config" title="Excel" />);
+    await screen.findByTitle("Office sandbox");
+    expect(screen.queryByText(draftIssueTitle)).not.toBeInTheDocument();
+  }
+);
+
+it("keeps the warning on a failed save but clears it on success, including a save refresh", async () => {
+  transport.get.mockResolvedValue({
+    ...exportConfig("draft", "lease"),
+    spreadsheetDraftIssues: draftIssues,
+  });
+  const view = render(
+    <OnlyOfficeEditor configUrl="/editor-config" title="Excel" />
+  );
+  const office = await screen.findByTitle<HTMLIFrameElement>("Office sandbox");
+  const plugin = pluginFrame(office);
+  send(plugin.source, { type: "bridge-ready" });
+  const operation = { action: "save-draft", type: "operation" };
+  send(plugin.source, {
+    ...operation,
+    operationId: "failed",
+    status: "failed",
+  });
+  expect(screen.getByText(draftIssueTitle)).toBeVisible();
+  send(plugin.source, {
+    ...operation,
+    operationId: "saved",
+    status: "completed",
+  });
+  expect(screen.queryByText(draftIssueTitle)).not.toBeInTheDocument();
+
+  view.rerender(
+    <OnlyOfficeEditor configUrl="/editor-config" revision={1} title="Excel" />
+  );
+  await screen.findByTitle("Office sandbox");
+  expect(screen.queryByText(draftIssueTitle)).not.toBeInTheDocument();
+
+  view.rerender(
+    <OnlyOfficeEditor
+      configUrl="/editor-config"
+      openingRevision={1}
+      revision={1}
+      title="Excel"
+    />
+  );
+  expect(await screen.findByText(draftIssueTitle)).toBeVisible();
+
+  const nextOpening = createDeferred<EditorConfig>();
+  transport.get.mockReturnValueOnce(nextOpening.promise);
+  view.rerender(
+    <OnlyOfficeEditor configUrl="/different-draft" title="Excel" />
+  );
+  expect(screen.queryByText(draftIssueTitle)).not.toBeInTheDocument();
+  await act(async () => {
+    nextOpening.resolve(exportConfig("different", "next-lease"));
+    await nextOpening.promise;
+  });
+  await screen.findByTitle("Office sandbox");
+  expect(screen.queryByText(draftIssueTitle)).not.toBeInTheDocument();
 });
 
 describe("ONLYOFFICE plugin reconnect", () => {

@@ -144,6 +144,7 @@ export const processSpreadsheet = async (
     bindings?: SpreadsheetBindings;
     rowChange?: SpreadsheetRowChange;
     pdf?: boolean;
+    pdfCheckboxes?: SpreadsheetBuilderJob["pdfCheckboxes"];
     heartbeat?: () => Promise<unknown>;
     values?: SpreadsheetBuilderJob["values"];
     clearRanges?: string[];
@@ -204,7 +205,7 @@ export const processSpreadsheet = async (
     uploadPocTargets,
     values: options.values,
     ...(options.pdf && !renderAfterPrintUpdate
-      ? { pdfName: "canonical.pdf" }
+      ? { pdfCheckboxes: options.pdfCheckboxes, pdfName: "canonical.pdf" }
       : {}),
   });
   jobs.set(id, { expiresAt, input: prepared.workbook, script });
@@ -261,6 +262,7 @@ export const processSpreadsheet = async (
             bindings: options.bindings,
             heartbeat: options.heartbeat,
             pdf: true,
+            pdfCheckboxes: options.pdfCheckboxes,
           });
         }
         const pdf = options.pdf

@@ -137,10 +137,11 @@ const verifyRowValidation = async () => {
       ].map((label) => [
         label,
         descendants(saved.sheet, "dataValidation")
-          .filter(
-            (rule) =>
-              rule.attributes.error === `Enter a valid value for ${label}` ||
-              rule.attributes.errorTitle === label
+          .filter((rule) =>
+            label === "Native rule"
+              ? rule.attributes.errorTitle === label
+              : rule.attributes.errorTitle === "ข้อมูลไม่ถูกต้อง" &&
+                rule.attributes.error?.endsWith(` · ช่อง: ${label}`)
           )
           .flatMap((rule) => [
             rule.attributes.sqref ?? descendants(rule, "sqref")[0]?.text,

@@ -121,6 +121,7 @@ function normalizeRuntimeOptions() {
     publicId: firstString(options.publicId),
     responseId: firstString(options.responseId),
     scopeIdentity: firstString(options.scopeIdentity),
+    submissionId: firstString(options.submissionId),
     tagAliases: isRecord(options.tagAliases) ? options.tagAliases : {},
     targetId: firstString(options.targetId),
   };

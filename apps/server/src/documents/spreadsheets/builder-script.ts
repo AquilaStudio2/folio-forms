@@ -1,4 +1,5 @@
 // oxlint-disable complexity -- Validate every executable builder boundary before generating the script.
+import { drawSpreadsheetPdfCheckboxes } from "./checkbox-pdf-command";
 import type { SpreadsheetFormulaBinding } from "./formula-bindings";
 import { isSpreadsheetWebUrl } from "./hyperlinks";
 import { spreadsheetProjectDropdownIndicatorCommand } from "./project-dropdown-indicators";
@@ -23,6 +24,15 @@ export interface SpreadsheetBuilderJob {
   outputName?: string;
   rowChange?: SpreadsheetRowChange;
   pdfName?: string;
+  pdfCheckboxes?: {
+    sheet: string;
+    targets: {
+      address: string;
+      checked: boolean;
+      column: number;
+      row: number;
+    }[];
+  };
   values?: {
     address: string;
     value: string | number | boolean | null;
@@ -214,7 +224,13 @@ ${
     : ""
 }
 builder.SaveFile("xlsx", ${JSON.stringify(outputName)});
+${
+  job.pdfName && job.pdfCheckboxes?.targets.length
+    ? `var restoreCheckboxPrint = (${drawSpreadsheetPdfCheckboxes.toString()})(${JSON.stringify(job.pdfCheckboxes.sheet)}, ${JSON.stringify(job.pdfCheckboxes.targets)});`
+    : ""
+}
 ${job.pdfName ? `builder.SaveFile("pdf", ${JSON.stringify(job.pdfName)});` : ""}
+${job.pdfName && job.pdfCheckboxes?.targets.length ? "restoreCheckboxPrint();" : ""}
 builder.CloseFile();
 `;
 };

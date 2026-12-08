@@ -131,6 +131,35 @@ test("Excel correction saves carry a reason with no browser answers", async () =
   });
 });
 
+test("Correction capture returns the native workbook snapshot", async () => {
+  const harness = createHarness({
+    action: "correction",
+    documentKind: "xlsx",
+    nativeWorkbookCaptureUrl: "https://office.test/correction.xlsx",
+  });
+  acknowledgeBridge(harness);
+  await flushPlugin();
+  harness.dispatch({
+    data: {
+      bridgeId: harness.bridgeId,
+      requestId: "correction-preview",
+      source: "folio-parent",
+      type: "capture-workbook",
+    },
+    origin: harness.parentOrigin,
+    source: harness.parentWindow,
+  });
+  await flushPlugin();
+  expect(harness.messages.map(({ message }) => message)).toContainEqual({
+    bridgeId: harness.bridgeId,
+    error: undefined,
+    requestId: "correction-preview",
+    snapshotUrl: "https://office.test/correction.xlsx",
+    source: "form-bridge",
+    type: "workbook-capture",
+  });
+});
+
 test("selection offset handles absolute addresses and wide tables", () => {
   expect(selectionPosition("$AG$1050:$AZ$1100")).toEqual({
     column: 32,

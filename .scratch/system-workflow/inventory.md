@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `7478a616972468a19dd0499ff14c6b86cd09fa30`
+Commit: `a1bf9480bbe66b41bd2e862651abc193ca59890c`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -19,7 +19,7 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | `/admin/forms/$formId` | `apps/web/src/routes/admin/forms/$formId.tsx:6` |
 | `/admin/forms/new` | `apps/web/src/routes/admin/forms/new.tsx:367` |
 | `/admin/` | `apps/web/src/routes/admin/index.tsx:5` |
-| `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:304` |
+| `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:322` |
 | `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:629` |
 | `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:500` |
 | `/admin/results` | `apps/web/src/routes/admin/results.tsx:5` |
@@ -79,23 +79,23 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | POST | `/api/legacy-sso/switch/cancel` | `apps/server/src/routes/legacy-sso.ts:61` |
 | POST | `/api/legacy-sso/session` | `apps/server/src/routes/legacy-sso.ts:67` |
 | GET | `/onlyoffice/document/:key` | `apps/server/src/routes/onlyoffice.ts:72` |
-| GET | `/onlyoffice-plugin/config.json` | `apps/server/src/routes/onlyoffice.ts:182` |
-| GET | `/onlyoffice-plugin/pdms-project/config.json` | `apps/server/src/routes/onlyoffice.ts:222` |
-| GET | `/onlyoffice-plugin/pdms-project/index.html` | `apps/server/src/routes/onlyoffice.ts:250` |
-| GET | `/onlyoffice-plugin/pdms-project/popup.js` | `apps/server/src/routes/onlyoffice.ts:251` |
-| GET | `/onlyoffice-plugin/attachment-category/config.json` | `apps/server/src/routes/onlyoffice.ts:252` |
-| GET | `/onlyoffice-plugin/attachment-category/index.html` | `apps/server/src/routes/onlyoffice.ts:284` |
-| GET | `/onlyoffice-plugin/attachment-category/popup.js` | `apps/server/src/routes/onlyoffice.ts:288` |
-| GET | `/onlyoffice-plugin/upload-poc/config.json` | `apps/server/src/routes/onlyoffice.ts:292` |
-| GET | `/onlyoffice-plugin/upload-poc/index.html` | `apps/server/src/routes/onlyoffice.ts:321` |
-| GET | `/onlyoffice-plugin/upload-poc/picker.js` | `apps/server/src/routes/onlyoffice.ts:322` |
-| GET | `/onlyoffice-plugin` | `apps/server/src/routes/onlyoffice.ts:323` |
-| GET | `/onlyoffice-plugin/` | `apps/server/src/routes/onlyoffice.ts:324` |
-| GET | `/onlyoffice-plugin/index.html` | `apps/server/src/routes/onlyoffice.ts:325` |
-| GET | `/onlyoffice-plugin/plugin.js` | `apps/server/src/routes/onlyoffice.ts:326` |
-| GET | `/onlyoffice-plugin/resources/light/settings.svg` | `apps/server/src/routes/onlyoffice.ts:327` |
-| GET | `/onlyoffice-plugin/resources/dark/settings.svg` | `apps/server/src/routes/onlyoffice.ts:330` |
-| POST | `/onlyoffice/callback` | `apps/server/src/routes/onlyoffice.ts:333` |
+| GET | `/onlyoffice-plugin/config.json` | `apps/server/src/routes/onlyoffice.ts:177` |
+| GET | `/onlyoffice-plugin/pdms-project/config.json` | `apps/server/src/routes/onlyoffice.ts:217` |
+| GET | `/onlyoffice-plugin/pdms-project/index.html` | `apps/server/src/routes/onlyoffice.ts:245` |
+| GET | `/onlyoffice-plugin/pdms-project/popup.js` | `apps/server/src/routes/onlyoffice.ts:246` |
+| GET | `/onlyoffice-plugin/attachment-category/config.json` | `apps/server/src/routes/onlyoffice.ts:247` |
+| GET | `/onlyoffice-plugin/attachment-category/index.html` | `apps/server/src/routes/onlyoffice.ts:279` |
+| GET | `/onlyoffice-plugin/attachment-category/popup.js` | `apps/server/src/routes/onlyoffice.ts:283` |
+| GET | `/onlyoffice-plugin/upload-poc/config.json` | `apps/server/src/routes/onlyoffice.ts:287` |
+| GET | `/onlyoffice-plugin/upload-poc/index.html` | `apps/server/src/routes/onlyoffice.ts:316` |
+| GET | `/onlyoffice-plugin/upload-poc/picker.js` | `apps/server/src/routes/onlyoffice.ts:317` |
+| GET | `/onlyoffice-plugin` | `apps/server/src/routes/onlyoffice.ts:318` |
+| GET | `/onlyoffice-plugin/` | `apps/server/src/routes/onlyoffice.ts:319` |
+| GET | `/onlyoffice-plugin/index.html` | `apps/server/src/routes/onlyoffice.ts:320` |
+| GET | `/onlyoffice-plugin/plugin.js` | `apps/server/src/routes/onlyoffice.ts:321` |
+| GET | `/onlyoffice-plugin/resources/light/settings.svg` | `apps/server/src/routes/onlyoffice.ts:322` |
+| GET | `/onlyoffice-plugin/resources/dark/settings.svg` | `apps/server/src/routes/onlyoffice.ts:325` |
+| POST | `/onlyoffice/callback` | `apps/server/src/routes/onlyoffice.ts:328` |
 | GET | `/api/operations/:id` | `apps/server/src/routes/operations.ts:19` |
 | POST | `/api/editor/pdms-project-catalog/retry` | `apps/server/src/routes/pdms-project-catalog.ts:101` |
 | POST | `/api/integrations/prefill/handoffs` | `apps/server/src/routes/prefill.ts:29` |
@@ -110,16 +110,16 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | GET | `/api/responses/:id/attachment-operations/:checkpoint` | `apps/server/src/routes/response-actions.ts:108` |
 | POST | `/api/responses/:id/attachment-operations/:checkpoint/recover` | `apps/server/src/routes/response-actions.ts:155` |
 | POST | `/api/forms/:publicId/draft` | `apps/server/src/routes/response-actions.ts:168` |
-| POST | `/api/forms/:publicId/submit` | `apps/server/src/routes/response-actions.ts:388` |
-| GET | `/api/responses/deletion-status` | `apps/server/src/routes/responses.ts:70` |
-| GET | `/api/responses/:id/attachment-status` | `apps/server/src/routes/responses.ts:74` |
-| GET | `/api/responses/me` | `apps/server/src/routes/responses.ts:100` |
-| GET | `/api/responses/:id/corrections` | `apps/server/src/routes/responses.ts:134` |
-| POST | `/api/responses/:id/editor-export/:format` | `apps/server/src/routes/responses.ts:266` |
-| GET | `/api/responses/:id/draft/viewer-config` | `apps/server/src/routes/responses.ts:380` |
-| GET | `/api/responses/:id/draft/:format` | `apps/server/src/routes/responses.ts:423` |
-| DELETE | `/api/admin/responses/:id` | `apps/server/src/routes/responses.ts:545` |
-| DELETE | `/api/responses/:id` | `apps/server/src/routes/responses.ts:587` |
+| POST | `/api/forms/:publicId/submit` | `apps/server/src/routes/response-actions.ts:395` |
+| GET | `/api/responses/deletion-status` | `apps/server/src/routes/responses.ts:85` |
+| GET | `/api/responses/:id/attachment-status` | `apps/server/src/routes/responses.ts:89` |
+| GET | `/api/responses/me` | `apps/server/src/routes/responses.ts:115` |
+| GET | `/api/responses/:id/corrections` | `apps/server/src/routes/responses.ts:149` |
+| POST | `/api/responses/:id/editor-export/:format` | `apps/server/src/routes/responses.ts:281` |
+| GET | `/api/responses/:id/draft/viewer-config` | `apps/server/src/routes/responses.ts:476` |
+| GET | `/api/responses/:id/draft/:format` | `apps/server/src/routes/responses.ts:519` |
+| DELETE | `/api/admin/responses/:id` | `apps/server/src/routes/responses.ts:641` |
+| DELETE | `/api/responses/:id` | `apps/server/src/routes/responses.ts:683` |
 | GET | `/api/admin/results/attachment-follow-up` | `apps/server/src/routes/results.ts:371` |
 | POST | `/api/admin/results/attachment-follow-up/:operationId/settle` | `apps/server/src/routes/results.ts:383` |
 | POST | `/api/admin/results/attachment-follow-up/:operationId/cancel` | `apps/server/src/routes/results.ts:399` |

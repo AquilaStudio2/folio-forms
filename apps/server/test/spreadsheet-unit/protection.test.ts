@@ -8,6 +8,7 @@ import {
   unprotectSpreadsheet,
   validateSpreadsheetEdits,
 } from "../../src/documents/spreadsheets/protection";
+import { applySpreadsheetValidation } from "../../src/documents/spreadsheets/validation";
 import {
   readSpreadsheetWorkbook,
   resolveSpreadsheetContract,
@@ -45,6 +46,46 @@ const changed = (
 };
 
 describe("spreadsheet input permissions and protected layout", () => {
+  test("native protection preserves dropdown rules and protects the options sheet", () => {
+    const bindings = fixtureBindings();
+    const [scalar] = bindings.fields;
+    const column = bindings.table?.columns[2];
+    if (!scalar || !column) {
+      throw new Error("Fixture must contain a scalar field and table column");
+    }
+    Object.assign(scalar, {
+      options: ["Agency", "New, Agency"],
+      type: "dropdown",
+    });
+    Object.assign(column, {
+      options: ["First", "Last"],
+      type: "dropdown",
+    });
+    const workbook = applySpreadsheetValidation(fixtureWorkbook(), bindings);
+    const part = "xl/worksheets/sheet1.xml";
+    const fixture = mutatePart(workbook, part, (xml) =>
+      xml.replace(
+        "</dataValidations>",
+        '<dataValidation type="list" showDropDown="0" sqref="E2"><formula1>"One,Two"</formula1></dataValidation></dataValidations>'
+      )
+    );
+    const trusted = readSpreadsheetWorkbook(fixture);
+    const contract = resolveSpreadsheetContract(bindings, trusted);
+    const opening = protectSpreadsheet(fixture, contract);
+    const rules = (bytes: Uint8Array) =>
+      descendants(workbookXml(bytes).parse(part), "dataValidation");
+    expect(rules(opening)).toEqual(rules(fixture));
+    const helper = Object.keys(unzipSync(opening)).find(
+      (path) => /^xl\/worksheets\/[^/]+\.xml$/u.test(path) && path !== part
+    );
+    if (!helper) {
+      throw new Error("Opening lacks the dropdown options sheet");
+    }
+    expect(
+      descendants(workbookXml(opening).parse(helper), "sheetProtection")[0]
+        ?.attributes.sheet
+    ).toBe("1");
+  });
   test("places workbook protection before views when protecting and reprotecting editor files", () => {
     const { bytes, contract } = setup();
     const archive = unzipSync(bytes);

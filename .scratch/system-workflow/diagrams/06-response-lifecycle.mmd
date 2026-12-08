@@ -13,7 +13,7 @@ flowchart TD
     config["ขอ editor-config และ lease"]
     method{"Fill Method"}
     office["ONLYOFFICE และ Form Bridge"]
-    capture["ยืนยันค่าเซลล์และจับสำเนา XLSX"]
+    capture["จับสำเนา XLSX และค่าจากช่องกรอก Folio"]
     file["ตรวจ session และ lease แล้วคืน Excel หรือ PDF"]
     native["Native form ส่งค่าและรูป"]
     save["Save Draft"]
@@ -32,6 +32,9 @@ flowchart TD
     xlsx -.-> owned["จอง object key และบันทึก cleanup intent ก่อนเขียน workbook"]
     config --> method
     method -->|"onlyoffice"| office
+    office -->|"XLSX: กรอกในเซลล์"| controls["แก้เฉพาะเซลล์คำตอบด้วยเครื่องมือของ Excel"]
+    controls --> save
+    controls --> submit
     office -->|"ดาวน์โหลดในหน้ากรอก XLSX"| capture --> file
     method -->|"native และ DOCX"| native
     office --> save

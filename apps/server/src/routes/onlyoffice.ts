@@ -4,7 +4,7 @@ import type { Elysia } from "elysia";
 
 import { registerSpreadsheetBuilderRoutes } from "../documents/spreadsheets/engine";
 import { spreadsheetExportSnapshot } from "../documents/spreadsheets/export-snapshot";
-import { protectSpreadsheet } from "../documents/spreadsheets/protection";
+import { protectSpreadsheetOpening } from "../documents/spreadsheets/protection";
 import { uploadPocGuid } from "../documents/spreadsheets/upload-poc-preview";
 import {
   readSpreadsheetWorkbook,
@@ -12,7 +12,7 @@ import {
 } from "../documents/spreadsheets/workbook";
 import { spreadsheetContractForTemplate } from "../forms/spreadsheet-fields";
 import { fail } from "../http/errors";
-import { readJsonRecord } from "../http/input";
+import { jsonRecord, readJsonRecord } from "../http/input";
 import { corsOrigin } from "../http/origins";
 import {
   verifyDocumentAccessToken,
@@ -144,25 +144,20 @@ export function registerOnlyOfficeRoutes(
           : { draftDocumentKey: key },
       });
       if (response?.form.documentKind === "xlsx") {
-        const bytes = await readObject(objectKey);
+        const workbook = readSpreadsheetWorkbook(await readObject(objectKey));
         const contract = await spreadsheetContractForTemplate(
           response.publishedTemplateId,
-          readSpreadsheetWorkbook(bytes)
+          workbook
         );
-        const lockedFields = (response.prefillSnapshot?.lockedFields ??
-          {}) as Record<string, unknown>;
+        const locked = new Set(
+          Object.entries(
+            jsonRecord(response.prefillSnapshot?.lockedFields ?? {})
+          )
+            .filter(([, value]) => !workspace && value === true)
+            .map(([tag]) => tag)
+        );
         return new Response(
-          protectSpreadsheet(
-            bytes,
-            contract,
-            new Set(
-              workspace
-                ? []
-                : Object.keys(lockedFields).filter(
-                    (field) => lockedFields[field] === true
-                  )
-            )
-          ),
+          protectSpreadsheetOpening(workbook, contract, locked),
           {
             headers: {
               "Cache-Control": "no-store",
@@ -415,7 +410,7 @@ export function registerOnlyOfficeRoutes(
               ? { errorMessage: error.message }
               : error instanceof SpreadsheetValidationError
                 ? {
-                    errorMessage: "ตรวจสอบช่องกรอกที่ระบุก่อนส่งคำตอบ",
+                    errorMessage: "ยังไม่ได้บันทึก กรุณาตรวจสอบช่องกรอกที่ระบุ",
                     validationErrors: error.errors,
                   }
                 : undefined

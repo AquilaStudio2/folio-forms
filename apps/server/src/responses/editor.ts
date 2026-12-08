@@ -11,6 +11,8 @@ import { createResponseAudit } from "../audit/events";
 import type { Identity } from "../auth/identity";
 import { requireResponseWriter } from "../auth/identity";
 import { onlyOfficeFieldTagAliases } from "../documents/office-values";
+import { validateTypedSpreadsheetWorkbook } from "../documents/spreadsheets/typed-projection";
+import { describeInvalidSpreadsheetValues } from "../documents/spreadsheets/validation-message";
 import {
   readSpreadsheetWorkbook,
   XLSX_CONTENT_TYPE,
@@ -58,6 +60,34 @@ import {
   DOCX_CONTENT_TYPE,
 } from "../storage";
 import { initializeSpreadsheetResponse } from "./spreadsheet-document";
+
+const spreadsheetOpeningFields = async (
+  publishedTemplateId: string,
+  key: string,
+  checkSavedDraft = false
+) => {
+  const workbook = readSpreadsheetWorkbook(await readObject(key));
+  const contract = await spreadsheetContractForTemplate(
+    publishedTemplateId,
+    workbook
+  );
+  const issues = checkSavedDraft
+    ? validateTypedSpreadsheetWorkbook(workbook, contract)
+    : [];
+  return {
+    spreadsheetBindings: contract,
+    ...(issues.length
+      ? {
+          spreadsheetDraftIssues: describeInvalidSpreadsheetValues(
+            contract,
+            issues
+          ).map(({ address, message }) => ({ address, message })),
+        }
+      : {}),
+    spreadsheetPictureFrames:
+      await spreadsheetPictureFramesForTemplate(publishedTemplateId),
+  };
+};
 
 export async function correctionEditorConfig(
   responseId: string,
@@ -315,20 +345,22 @@ export async function correctionEditorConfig(
         documentKind: form.documentKind,
         ...(opening ? { documentServerKey: opening.documentServerKey } : {}),
         ...(form.documentKind === "xlsx"
-          ? {
-              spreadsheetBindings: await spreadsheetContractForTemplate(
-                response.publishedTemplateId,
-                readSpreadsheetWorkbook(
-                  await readObject(lease.workspaceObjectKey as string)
-                )
-              ),
-              spreadsheetPictureFrames:
-                await spreadsheetPictureFramesForTemplate(
-                  response.publishedTemplateId
-                ),
-            }
+          ? await spreadsheetOpeningFields(
+              response.publishedTemplateId,
+              lease.workspaceObjectKey as string
+            )
           : {}),
         capabilities: {
+          ...(opening
+            ? {
+                "export-workbook": actionEditorCapability(
+                  identity,
+                  catalogScope,
+                  "export-workbook",
+                  lease
+                ),
+              }
+            : {}),
           "save-correction": actionEditorCapability(
             identity,
             catalogScope,
@@ -544,8 +576,19 @@ export async function userEditorConfig(
     form.documentKind === "xlsx"
       ? await attachmentMutationNotice(response.id)
       : null;
+  const { spreadsheetDraftIssues, ...spreadsheetFields } =
+    form.documentKind === "xlsx"
+      ? await spreadsheetOpeningFields(
+          response.publishedTemplateId,
+          response.draftObjectKey,
+          response.draftData !== null &&
+            (requestedAction === undefined || requestedAction === "draft") &&
+            continuation?.operationId === undefined
+        )
+      : {};
   return {
     ...(pdmsProjectCatalog ? { pdmsProjectCatalog } : {}),
+    ...(spreadsheetDraftIssues ? { spreadsheetDraftIssues } : {}),
     attachmentNotice,
     attachmentRoutingPending:
       form.documentKind === "xlsx" &&
@@ -592,20 +635,7 @@ export async function userEditorConfig(
         documentKey: response.draftDocumentKey as string,
         documentKind: form.documentKind,
         ...(opening ? { documentServerKey: opening.documentServerKey } : {}),
-        ...(form.documentKind === "xlsx"
-          ? {
-              spreadsheetBindings: await spreadsheetContractForTemplate(
-                response.publishedTemplateId,
-                readSpreadsheetWorkbook(
-                  await readObject(response.draftObjectKey)
-                )
-              ),
-              spreadsheetPictureFrames:
-                await spreadsheetPictureFramesForTemplate(
-                  response.publishedTemplateId
-                ),
-            }
-          : {}),
+        ...spreadsheetFields,
         lease: editorLeaseBridge(lease),
         prefill: snapshot
           ? requestedAction === "fill"

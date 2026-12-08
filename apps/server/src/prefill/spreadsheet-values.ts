@@ -2,7 +2,7 @@ import { spreadsheetBindingSchema } from "../documents/spreadsheets/contract";
 import type { SpreadsheetField } from "../documents/spreadsheets/contract";
 import type { JsonRecord } from "../model-types";
 import { maxResponseDataBytes } from "../responses/data";
-import { isValidDateFieldValue } from "../responses/date-value";
+import { spreadsheetAnswerDateBuddhist } from "../responses/date-value";
 import { handoffUnavailable } from "./input";
 
 const scalarMatches = (field: SpreadsheetField, value: unknown): boolean => {
@@ -17,7 +17,10 @@ const scalarMatches = (field: SpreadsheetField, value: unknown): boolean => {
       return typeof value === "boolean";
     }
     case "date": {
-      return typeof value === "string" && isValidDateFieldValue(value);
+      return (
+        typeof value === "string" &&
+        spreadsheetAnswerDateBuddhist(value) !== null
+      );
     }
     case "dropdown": {
       return typeof value === "string" && field.options.includes(value);

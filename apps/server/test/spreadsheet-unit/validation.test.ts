@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
+import { protectSpreadsheetOpening } from "../../src/documents/spreadsheets/protection";
 import {
   applySpreadsheetValidation,
   mismatchedSpreadsheetDraftValidations,
 } from "../../src/documents/spreadsheets/validation";
-import { readSpreadsheetWorkbook } from "../../src/documents/spreadsheets/workbook";
+import {
+  readSpreadsheetWorkbook,
+  resolveSpreadsheetContract,
+} from "../../src/documents/spreadsheets/workbook";
 import {
   descendants,
   workbookXml,
@@ -56,6 +60,9 @@ describe("authoritative spreadsheet validation", () => {
     const list = validation.find((rule) => rule.attributes.sqref === "A1:B1");
     expect(list?.attributes.type).toBe("list");
     const listName = list ? descendants(list, "formula1")[0]?.text : undefined;
+    expect(list?.attributes.errorTitle).toBe("ข้อมูลไม่ถูกต้อง");
+    expect(list?.attributes.error).toContain("เลือกค่าจากรายการ");
+    expect(list?.attributes.error).toContain("ช่อง: Agency");
     expect(listName).toMatch(/^_folio_options_/u);
     expect(actual.names[listName ?? ""]).toBe("'_folio_options'!$A$1:$A$303");
     expect(
@@ -66,6 +73,80 @@ describe("authoritative spreadsheet validation", () => {
       validation.find((rule) => rule.attributes.sqref === "D1:D1")?.attributes
         .type
     ).toBe("date");
+  });
+
+  test("editable opening localizes legacy main and x14 rules without rebuilding their validation", () => {
+    const bindings = fixtureBindings();
+    const [agency, date] = bindings.fields;
+    if (!agency || !date) {
+      throw new Error("Missing fixture fields");
+    }
+    agency.type = "dropdown";
+    agency.options = ["Agency", "Other"];
+    date.label = "หน่วยงาน😀".repeat(40);
+    const bytes = applySpreadsheetValidation(fixtureWorkbook(), bindings);
+    const legacy = mutatePart(bytes, "xl/worksheets/sheet1.xml", (xml) =>
+      xml
+        .replace(
+          /<dataValidation (?<attributes>[^>]*sqref="A1:B1"[^>]*)>/u,
+          (_tag, attributes: string) =>
+            `<dataValidation ${attributes.replace(/error="[^"]*" /u, 'error="Enter a valid value for Agency" ').replace(/errorTitle="[^"]*" /u, "")}>`
+        )
+        .replace(
+          /<dataValidation (?<attributes>[^>]*sqref="B4:B8"[^>]*)>/u,
+          (_tag, attributes: string) =>
+            `<dataValidation ${attributes.replace(/error="[^"]*" /u, 'error="กรุณากรอกข้อมูลให้ตรงกับชนิดของช่อง" ').replace(/errorTitle="[^"]*" /u, "")}>`
+        )
+        .replace(
+          "</worksheet>",
+          '<extLst><ext uri="{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}"><x14:dataValidations xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main" count="2"><x14:dataValidation type="custom" allowBlank="1" showErrorMessage="1" errorTitle="Quantity"><x14:formula1><xm:f>ISNUMBER(A4)</xm:f></x14:formula1><xm:sqref>A4:A8</xm:sqref></x14:dataValidation><x14:dataValidation type="custom" allowBlank="1" showErrorMessage="1" errorTitle="Quantity" error="Template author’s message"><x14:formula1><xm:f>ISNUMBER(A4)</xm:f></x14:formula1><xm:sqref>A4:A8</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>'
+        )
+    );
+    const workbook = readSpreadsheetWorkbook(legacy);
+    const contract = resolveSpreadsheetContract(bindings, workbook);
+    const opened = workbookXml(
+      protectSpreadsheetOpening(workbook, contract, new Set())
+    );
+    const saved = workbookXml(legacy);
+    const savedRules = descendants(saved.sheet, "dataValidation");
+    const rules = descendants(opened.sheet, "dataValidation");
+    const semantics = (items: typeof rules) =>
+      items.map(
+        ({
+          attributes: { error: _error, errorTitle: _title, ...attributes },
+          ...rule
+        }) => ({
+          ...rule,
+          attributes,
+        })
+      );
+    expect(semantics(rules)).toEqual(semantics(savedRules));
+    expect(opened.names).toEqual(saved.names);
+    expect(opened.cells.get("A1")?.children).toEqual(
+      saved.cells.get("A1")?.children
+    );
+    expect(opened.cell("A7").value).toBe("4");
+    expect(
+      savedRules.find((rule) => rule.attributes.sqref === "A1:B1")?.attributes
+        .error
+    ).toBe("Enter a valid value for Agency");
+    expect(
+      rules.find((rule) => rule.attributes.sqref === "A1:B1")?.attributes.error
+    ).toContain("ช่อง: Agency");
+    const number = rules.find(
+      (rule) =>
+        !rule.attributes.sqref && rule.attributes.errorTitle === "ข้อมูลไม่ถูกต้อง"
+    );
+    expect(number?.attributes.error).toContain("0, -3 หรือ 12.5");
+    expect(rules.at(-1)?.attributes.error).toBe("Template author’s message");
+    expect(
+      rules.find((rule) => rule.attributes.sqref === "B4:B8")?.attributes.error
+    ).toContain("TRUE หรือ FALSE");
+    const dateError = rules.find((rule) => rule.attributes.type === "date")
+      ?.attributes.error;
+    expect(dateError).toContain("วันที่");
+    expect(dateError?.length).toBeLessThanOrEqual(255);
+    expect(dateError).not.toMatch(/\p{Surrogate}|\uFFFD/u);
   });
   test("a placeholder adds an Excel input message, including for plain text fields", () => {
     const bindings = fixtureBindings();

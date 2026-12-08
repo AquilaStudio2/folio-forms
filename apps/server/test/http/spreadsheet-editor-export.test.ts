@@ -8,12 +8,18 @@ import { createApp } from "../../src/app";
 import { requireIdentity } from "../../src/auth/identity";
 import { actionEditorCapability } from "../../src/editor/authorization";
 import { claimEditorLease } from "../../src/editor/leases";
+import { spreadsheetManifestFieldData } from "../../src/forms/spreadsheet-fields";
 import {
   createOnlyOfficeClient,
   xlsxEditorOpening,
 } from "../../src/onlyoffice";
+import { deleteObject, putObject } from "../../src/storage";
 import { bearerFor, createCredentialFixture } from "../fixtures/http";
-import { fixtureWorkbook, mutatePart } from "../spreadsheet-unit/fixture";
+import {
+  fixtureBindings,
+  fixtureWorkbook,
+  mutatePart,
+} from "../spreadsheet-unit/fixture";
 
 if (!process.env.DATABASE_URL) {
   throw new Error(
@@ -115,6 +121,17 @@ beforeAll(async () => {
           contentHash: "fixture",
           documentKey: `template-${templateId}`,
           id: templateId,
+          manifest: {
+            create: {
+              configurationHash: "fixture",
+              fields: {
+                create: spreadsheetManifestFieldData({
+                  ...fixtureBindings(),
+                  table: null,
+                }),
+              },
+            },
+          },
           objectKey: `tests/${formId}/template.xlsx`,
           version: 1,
         },
@@ -124,6 +141,8 @@ beforeAll(async () => {
       version: 1,
     },
   });
+  await putObject(`tests/${formId}/template.xlsx`, fixtureWorkbook());
+  await putObject(`tests/${formId}/response.xlsx`, fixtureWorkbook());
   await prisma.response.create({
     data: {
       draftData: { value: 100 },
@@ -172,10 +191,52 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await deleteObject(`tests/${formId}/template.xlsx`);
+  await deleteObject(`tests/${formId}/response.xlsx`);
   await prisma.editorLease.deleteMany({ where: { targetId: responseId } });
   await prisma.response.deleteMany({ where: { id: responseId } });
   // The published Form fixture stays immutable until the isolated database is removed.
   await prisma.user.deleteMany({ where: { id: { in: users } } });
+});
+
+test("owner Draft opening reports invalid saved XLSX cells and omits issues for a clean workbook", async () => {
+  const key = `tests/${formId}/response.xlsx`;
+  const open = async (action: string) => {
+    const response = await app.handle(
+      new Request(
+        `http://test.local/api/forms/${formId.replaceAll("-", "")}/editor-config?responseId=${responseId}&action=${action}`,
+        { headers: { Authorization: `Bearer ${owner}` } }
+      )
+    );
+    expect(response.status).toBe(200);
+    const body: unknown = await response.json();
+    return body && typeof body === "object" && "spreadsheetDraftIssues" in body
+      ? body.spreadsheetDraftIssues
+      : undefined;
+  };
+  try {
+    await putObject(
+      key,
+      fixtureWorkbook({
+        cells: [
+          { address: "A1", formula: "1+1", value: 2 },
+          { address: "D1", value: "not a date" },
+        ],
+      })
+    );
+    expect(await open("draft")).toEqual([
+      { address: "A1", message: "ช่องนี้รับเฉพาะข้อความ ไม่รับสูตร" },
+      {
+        address: "D1",
+        message:
+          "กรุณากรอกวันที่ที่มีอยู่จริงเป็น dd/mm/yyyy โดยใช้ปี พ.ศ. 4 หลัก เช่น 08/12/2569",
+      },
+    ]);
+    expect(await open("submit")).toBeUndefined();
+  } finally {
+    await putObject(key, fixtureWorkbook());
+  }
+  expect(await open("draft")).toBeUndefined();
 });
 
 test("editor export requires the owner and the browser session holding the export capability", async () => {

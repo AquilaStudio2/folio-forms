@@ -219,7 +219,10 @@ export const EditorSurface = ({
           {expanded ? "คืนค่าขนาดปกติ" : "ขยายพื้นที่เอกสาร"}
         </Button>
       </div>
-      <div className={expanded ? "min-h-0 flex-1" : undefined} id={surfaceId}>
+      <div
+        className={expanded ? "relative min-h-0 flex-1" : "relative"}
+        id={surfaceId}
+      >
         {renderEditorContent()}
       </div>
     </div>

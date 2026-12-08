@@ -28,6 +28,7 @@ import { validateSpreadsheetRelationships } from "./hyperlinks";
 import type { SpreadsheetHyperlink } from "./hyperlinks";
 import { readSpreadsheetPictures } from "./picture-reader";
 import { validateUploadPocEmbeddings } from "./upload-poc-package";
+import { spreadsheetValueHint } from "./validation-message";
 
 const mainNamespace =
   "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -37,6 +38,13 @@ const contentType =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
 export const XLSX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+// A single pass leaves literal escape spellings behind a decoded `_x005F_`.
+const decodeSpreadsheetText = (value: string): string =>
+  value.replaceAll(/_x[0-9a-fA-F]{4}_/gu, (escape) =>
+    String.fromCodePoint(Number.parseInt(escape.slice(2, -1), 16))
+  );
+
 export interface SpreadsheetCell {
   hasCachedValue: boolean;
   address: string;
@@ -246,10 +254,12 @@ export const readSpreadsheetWorkbook = (
   const strings: string[] = [];
   if (archive["xl/sharedStrings.xml"]) {
     let text = "";
+    let run = "";
     let inText = false;
     parseTemplateXml(templateArchiveText(archive, "xl/sharedStrings.xml"), {
       close: (element) => {
         if (element.local === "t") {
+          text += decodeSpreadsheetText(run);
           inText = false;
         }
         if (element.local === "si") {
@@ -261,12 +271,13 @@ export const readSpreadsheetWorkbook = (
           text = "";
         }
         if (element.local === "t") {
+          run = "";
           inText = true;
         }
       },
       text: (value) => {
         if (inText) {
-          text += value;
+          run += value;
         }
       },
     });
@@ -277,9 +288,13 @@ export const readSpreadsheetWorkbook = (
   let cell: SpreadsheetCell | null = null;
   let cellValue = "";
   let formula = "";
+  let inlineText = "";
   let capture: "value" | "formula" | "inline" | null = null;
   parseTemplateXml(templateArchiveText(archive, sheetPath), {
     close: (element) => {
+      if (element.local === "t" && capture === "inline") {
+        cellValue += decodeSpreadsheetText(inlineText);
+      }
       if (["f", "v", "t"].includes(element.local)) {
         capture = null;
       }
@@ -299,7 +314,9 @@ export const readSpreadsheetWorkbook = (
           throw new Error("Invalid shared string index");
         }
         cell.value = strings[index] as string;
-      } else if (["str", "inlineStr", "e", "d"].includes(cell.type)) {
+      } else if (cell.type === "str") {
+        cell.value = decodeSpreadsheetText(cellValue);
+      } else if (["inlineStr", "e", "d"].includes(cell.type)) {
         cell.value = cellValue;
       } else if (cell.type === "b") {
         if (!["0", "1"].includes(cellValue)) {
@@ -371,6 +388,7 @@ export const readSpreadsheetWorkbook = (
         cell.hasCachedValue = true;
       }
       if (element.local === "t" && cell.type === "inlineStr") {
+        inlineText = "";
         capture = "inline";
         cell.hasCachedValue = true;
       }
@@ -379,8 +397,11 @@ export const readSpreadsheetWorkbook = (
       if (capture === "formula") {
         formula += value;
       }
-      if (capture === "value" || capture === "inline") {
+      if (capture === "value") {
         cellValue += value;
+      }
+      if (capture === "inline") {
+        inlineText += value;
       }
     },
   });
@@ -489,24 +510,19 @@ export const spreadsheetFieldValue = (
   workbook: SpreadsheetWorkbook
 ): unknown => {
   if (field.computed && (!cell || cell.formula === null)) {
-    throw new Error(
-      `Computed formula was changed: ${cell?.address ?? field.label}`
-    );
+    throw new Error("สูตรของช่องคำนวณถูกเปลี่ยนหรือลบ");
   }
   if (!cell) {
     return null;
   }
   if (cell.type === "e") {
-    throw new Error(`Formula error at ${cell.address}: ${cell.value}`);
+    throw new Error("สูตรในช่องนี้ให้ผลลัพธ์เป็นข้อผิดพลาด");
   }
   if (!field.computed && cell.formula !== null) {
-    throw new Error(`Input cells cannot contain formulas: ${cell.address}`);
-  }
-  if (field.computed && cell.formula === null) {
-    throw new Error(`Computed formula was changed: ${cell.address}`);
+    throw new Error("ช่องกรอกนี้ไม่รับสูตร กรุณากรอกค่าโดยตรง");
   }
   if (field.computed && (!cell.hasCachedValue || cell.value === null)) {
-    throw new Error(`Computed result is unavailable at ${cell.address}`);
+    throw new Error("ยังไม่มีผลลัพธ์จากสูตรในช่องนี้");
   }
   if (cell.value === null || cell.value === "") {
     return null;
@@ -516,7 +532,7 @@ export const spreadsheetFieldValue = (
   }
   if (field.type === "number") {
     if (typeof cell.value !== "number") {
-      throw new TypeError(`Enter a number at ${cell.address}`);
+      throw new TypeError(spreadsheetValueHint("number"));
     }
     return cell.value;
   }
@@ -530,20 +546,20 @@ export const spreadsheetFieldValue = (
     if (["false", "ไม่ใช่"].includes(String(cell.value).toLowerCase())) {
       return false;
     }
-    throw new Error(`Choose yes or no at ${cell.address}`);
+    throw new Error(spreadsheetValueHint("boolean"));
   }
   if (field.source === "pdms-project-name") {
     return String(cell.value);
   }
   if (field.type === "dropdown") {
     if (!field.options.includes(String(cell.value))) {
-      throw new Error(`Invalid selection at ${cell.address}`);
+      throw new Error(spreadsheetValueHint("dropdown"));
     }
     return String(cell.value);
   }
   if (typeof cell.value === "number") {
     if (!workbook.date1904 && cell.value >= 60 && cell.value < 61) {
-      throw new Error(`Invalid Excel calendar date: ${cell.address}`);
+      throw new Error(spreadsheetValueHint("date"));
     }
     const epoch = workbook.date1904
       ? Date.UTC(1904, 0, 1)
@@ -552,16 +568,18 @@ export const spreadsheetFieldValue = (
       Math.floor(cell.value) - (!workbook.date1904 && cell.value >= 61 ? 1 : 0);
     const date = new Date(epoch + days * 86_400_000);
     if (!Number.isFinite(date.getTime())) {
-      throw new TypeError(`Invalid date at ${cell.address}`);
+      throw new TypeError(spreadsheetValueHint("date"));
     }
     return date.toISOString().slice(0, 10);
   }
   const value = String(cell.value).slice(0, 10);
+  const date = new Date(`${value}T00:00:00Z`);
   if (
     !/^\d{4}-\d{2}-\d{2}$/u.test(value) ||
-    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) !== value
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== value
   ) {
-    throw new Error(`Enter an ISO date at ${cell.address}`);
+    throw new Error(spreadsheetValueHint("date"));
   }
   return value;
 };
@@ -571,7 +589,8 @@ export const extractSpreadsheetData = (
   contract: SpreadsheetContract,
   required: boolean,
   attachments: Record<string, unknown> = {},
-  selectedSlots: ReadonlySet<string> = new Set()
+  selectedSlots: ReadonlySet<string> = new Set(),
+  rowsLosingLastAttachment?: ReadonlySet<number>
 ): {
   data: Record<string, unknown>;
   errors: { address: string; message: string }[];
@@ -592,13 +611,16 @@ export const extractSpreadsheetData = (
         workbook
       );
       if (required && field.required && value === null) {
-        throw new Error(`Required field: ${field.label} (${address})`);
+        throw new Error(`ยังไม่ได้กรอกช่องบังคับ: ${field.label} (${address})`);
       }
       return value;
     } catch (error) {
       errors.push({
         address,
-        message: error instanceof Error ? error.message : "Invalid cell",
+        message:
+          error instanceof Error
+            ? error.message
+            : spreadsheetValueHint(field.type),
       });
       return null;
     }
@@ -616,7 +638,7 @@ export const extractSpreadsheetData = (
       ) {
         errors.push({
           address: `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`,
-          message: `Required attachment: ${field.label}`,
+          message: `กรุณาแนบไฟล์ในช่อง ${field.label}`,
         });
       }
       return;
@@ -625,7 +647,7 @@ export const extractSpreadsheetData = (
       if (required && field.required && !pictures.has(field.id)) {
         errors.push({
           address: `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`,
-          message: `Required picture: ${field.label}`,
+          message: `กรุณาใส่รูปภาพในช่อง ${field.label}`,
         });
       }
       return;
@@ -668,12 +690,19 @@ export const extractSpreadsheetData = (
         rows.add(range.firstRow + rowIndex);
       }
     }
-    const inputColumns = new Set(
+    const inputColumns = new Map(
       table.columns
         .filter((column) => !column.computed && !column.attachment)
-        .map((column) => range.firstColumn + column.offset)
+        .map((column) => [range.firstColumn + column.offset, column])
     );
     for (const cell of workbook.cells.values()) {
+      if (
+        cell.value === false &&
+        rowsLosingLastAttachment?.has(cell.row) &&
+        inputColumns.get(cell.column)?.type === "boolean"
+      ) {
+        continue;
+      }
       if (
         cell.row >= range.firstRow &&
         cell.row <= range.lastRow &&
@@ -703,7 +732,7 @@ export const extractSpreadsheetData = (
             ) {
               errors.push({
                 address,
-                message: `Required attachment: ${column.label} (แถว ${rowIndex + 1})`,
+                message: `กรุณาแนบไฟล์ในช่อง ${column.label} (แถว ${rowIndex + 1})`,
               });
             }
           } else {

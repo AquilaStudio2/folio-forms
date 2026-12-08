@@ -247,6 +247,7 @@ export async function finalizeCallback(
       }
       bytes = await prepareSpreadsheetOperation(
         metadata,
+        operation.documentKey,
         bytes,
         () =>
           prisma.operation.updateMany({

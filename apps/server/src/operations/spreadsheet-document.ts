@@ -1,5 +1,7 @@
 import { prisma } from "@onlyoffice/db";
 
+import type { SpreadsheetBuilderJob } from "../documents/spreadsheets/builder-script";
+import { decorateSpreadsheetCheckboxes } from "../documents/spreadsheets/checkbox-export";
 import {
   spreadsheetCellPosition,
   spreadsheetColumnName,
@@ -25,11 +27,16 @@ import {
 } from "../documents/spreadsheets/pictures";
 import {
   protectSpreadsheet,
-  spreadsheetInputRanges,
   unprotectSpreadsheet,
-  validateSpreadsheetEdits,
 } from "../documents/spreadsheets/protection";
 import { validateSpreadsheetSaveSnapshot } from "../documents/spreadsheets/save-snapshot";
+import { extractTypedSpreadsheetAnswers } from "../documents/spreadsheets/typed-answers";
+import {
+  projectNativeSpreadsheet,
+  restoreTypedSpreadsheetDateDisplay,
+  typedSpreadsheetRoundtripMatches,
+  TypedSpreadsheetValueError,
+} from "../documents/spreadsheets/typed-projection";
 import {
   normalizeSpreadsheetUploadPocAnchors,
   spreadsheetUploadPocTargets,
@@ -40,9 +47,9 @@ import {
   applySpreadsheetValidation,
   mismatchedSpreadsheetDraftValidations,
 } from "../documents/spreadsheets/validation";
+import { describeInvalidSpreadsheetValues } from "../documents/spreadsheets/validation-message";
 import type { SpreadsheetWorkbook } from "../documents/spreadsheets/workbook";
 import {
-  extractSpreadsheetData,
   readSpreadsheetWorkbook,
   resolveSpreadsheetContract,
 } from "../documents/spreadsheets/workbook";
@@ -69,14 +76,67 @@ import { readObject } from "../storage";
 import type { OperationMetadata } from "./model";
 import { validateXlsxDraftCapture } from "./xlsx-draft";
 
+interface SpreadsheetIssue {
+  address: string;
+  message: string;
+  fieldId?: string;
+  label?: string;
+  expectedType?: string;
+  tableRow?: number | null;
+}
+
 export class SpreadsheetValidationError extends Error {
-  readonly errors: { address: string; message: string }[];
-  constructor(errors: { address: string; message: string }[]) {
+  readonly errors: SpreadsheetIssue[];
+  constructor(errors: SpreadsheetIssue[]) {
     super(errors.map((error) => error.message).join("\n"));
     this.name = "SpreadsheetValidationError";
     this.errors = errors;
   }
 }
+
+const describeSpreadsheetIssues = (
+  contract: SpreadsheetContract,
+  issues: readonly SpreadsheetIssue[],
+  locked: ReadonlySet<string>
+): SpreadsheetIssue[] => {
+  const { table } = contract;
+  const body = table ? contract.locations[table.anchor] : undefined;
+  return issues.map((issue) => {
+    const { column, row } = spreadsheetCellPosition(issue.address);
+    const tableRow =
+      body && row >= body.firstRow && row <= body.lastRow
+        ? row - body.firstRow + 1
+        : null;
+    const tableField =
+      tableRow === null || !body
+        ? undefined
+        : table?.columns.find(
+            (field) => body.firstColumn + field.offset === column
+          );
+    const field =
+      tableField ??
+      contract.fields.find((item) => {
+        const range = contract.locations[item.anchor];
+        return range?.firstColumn === column && range.firstRow === row;
+      });
+    if (!field) {
+      return issue;
+    }
+    const isLocked =
+      field.computed ||
+      locked.has(field.id) ||
+      (!tableField && locked.has(field.key)) ||
+      locked.has(issue.address);
+    return {
+      ...issue,
+      expectedType: field.type,
+      fieldId: field.id,
+      label: field.label,
+      message: isLocked ? `${issue.message} · กรุณาติดต่อผู้ดูแล` : issue.message,
+      tableRow: tableField ? tableRow : null,
+    };
+  });
+};
 
 const rangeAddress = (range: SpreadsheetRange): string =>
   `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}:${spreadsheetColumnName(range.lastColumn)}${range.lastRow + 1}`;
@@ -248,6 +308,7 @@ const validateSpreadsheetRowDelete = (
 // oxlint-disable-next-line complexity -- Actions share the trusted-workbook processing boundary.
 export const prepareSpreadsheetOperation = async (
   metadata: OperationMetadata,
+  openingDocumentKey: string | null,
   snapshot: Uint8Array,
   heartbeat: () => Promise<unknown>,
   prepareAttachments?: PrepareAttachments
@@ -415,6 +476,13 @@ export const prepareSpreadsheetOperation = async (
     baseObjectKey = workspace.workspaceObjectKey;
     currentDocumentKey = workspace.workspaceDocumentKey;
   }
+  if (!openingDocumentKey || openingDocumentKey !== currentDocumentKey) {
+    fail(
+      409,
+      "stale_operation",
+      "The spreadsheet opening is no longer current"
+    );
+  }
 
   if (!baseObjectKey) {
     throw new Error("Spreadsheet base artifact is unavailable");
@@ -453,14 +521,21 @@ export const prepareSpreadsheetOperation = async (
       "ต้องมีอย่างน้อย 1 แถว ไม่สามารถลบแถวสุดท้ายได้"
     );
   }
+  if (
+    rowChange &&
+    tableBody &&
+    rowChange.index >
+      tableBody.lastRow -
+        tableBody.firstRow +
+        (rowChange.action === "insert" ? 1 : 0)
+  ) {
+    fail(
+      409,
+      "attachment_row_mapping_unproven",
+      "ยืนยันตำแหน่งแถวหลังเปลี่ยนตารางไม่ได้ ข้อมูลและไฟล์เดิมยังอยู่"
+    );
+  }
   if (rowChange?.action === "delete" && tableBody) {
-    if (rowChange.index > tableBody.lastRow - tableBody.firstRow) {
-      fail(
-        409,
-        "attachment_row_mapping_unproven",
-        "ยืนยันตำแหน่งแถวหลังเปลี่ยนตารางไม่ได้ ข้อมูลและไฟล์เดิมยังอยู่"
-      );
-    }
     validateSpreadsheetRowDelete(
       baseBytes,
       previous,
@@ -478,14 +553,48 @@ export const prepareSpreadsheetOperation = async (
       ? []
       : Object.keys(lockedRecord).filter((key) => lockedRecord[key] === true)
   );
-  validateSpreadsheetEdits(previous, current, contract, locked);
+  const bindings = storedSpreadsheetBindings(contract);
+  let projectedBytes: Uint8Array;
+  try {
+    if (
+      Array.isArray(metadata.spreadsheetTypedEdits) &&
+      metadata.spreadsheetTypedEdits.length
+    ) {
+      fail(
+        409,
+        "spreadsheet_opening_outdated",
+        "กรุณาเปิดเอกสารใหม่ แล้วกรอกคำตอบในเซลล์ก่อนบันทึกอีกครั้ง"
+      );
+    }
+    projectedBytes = projectNativeSpreadsheet(
+      baseBytes,
+      previous,
+      current,
+      contract,
+      locked
+    );
+  } catch (error) {
+    if (error instanceof TypedSpreadsheetValueError) {
+      throw new SpreadsheetValidationError(
+        describeSpreadsheetIssues(
+          contract,
+          describeInvalidSpreadsheetValues(contract, error.issues),
+          locked
+        )
+      );
+    }
+    throw error;
+  }
+  let projected =
+    projectedBytes === baseBytes
+      ? previous
+      : readSpreadsheetWorkbook(projectedBytes);
   const pictures = readSpreadsheetPictures(current, contract, {
     includePlaceholders: true,
   });
   const frames = contract.fields.some((field) => field.type === "picture")
     ? await spreadsheetPictureFramesForTemplate(response.publishedTemplateId)
     : [];
-  const inputs = spreadsheetInputRanges(contract, locked);
   let sourceData = response.draftData;
   if (correction && hasSpreadsheetAttachments(contract)) {
     if (!metadata.submissionId || !metadata.baseDocumentKey) {
@@ -528,52 +637,7 @@ export const prepareSpreadsheetOperation = async (
       storedSpreadsheetBindings(contract)
     );
   }
-  let attachmentData = savedData;
-  if (prepareAttachments) {
-    attachmentData = await prepareAttachments(contract, savedData, current);
-  }
-  const values = [...current.cells.values()]
-    .filter(
-      (cell) =>
-        inputs.some(
-          (range) =>
-            cell.row >= range.firstRow &&
-            cell.row <= range.lastRow &&
-            cell.column >= range.firstColumn &&
-            cell.column <= range.lastColumn
-        ) &&
-        // Native/canonical XLSX may include empty cells inside a merged input.
-        // Writing a subordinate cell after its anchor clears the whole merge.
-        !current.merges.some(
-          (range) =>
-            cell.row >= range.firstRow &&
-            cell.row <= range.lastRow &&
-            cell.column >= range.firstColumn &&
-            cell.column <= range.lastColumn &&
-            (cell.row !== range.firstRow || cell.column !== range.firstColumn)
-        )
-    )
-    .map((cell) => {
-      const hyperlink = current.hyperlinks.find(
-        (link) =>
-          cell.row >= link.range.firstRow &&
-          cell.row <= link.range.lastRow &&
-          cell.column >= link.range.firstColumn &&
-          cell.column <= link.range.lastColumn
-      );
-      return {
-        address: cell.address,
-        value: cell.value,
-        ...(hyperlink
-          ? {
-              hyperlink: {
-                target: hyperlink.target,
-                tooltip: hyperlink.tooltip,
-              },
-            }
-          : {}),
-      };
-    });
+  const values: NonNullable<SpreadsheetBuilderJob["values"]> = [];
   const selectedProject = await pdmsSelectionValue(metadata, contract, {
     documentKey: currentDocumentKey,
     targetId: response.id,
@@ -595,6 +659,38 @@ export const prepareSpreadsheetOperation = async (
       throw new Error("Upload POC supports appending table rows only");
     }
   }
+  let attachmentData = savedData;
+  if (prepareAttachments) {
+    const withNativePictures = overlaySpreadsheetPictures(
+      projectedBytes,
+      contract,
+      pictures
+    );
+    const preflight =
+      withNativePictures === projectedBytes
+        ? projected
+        : readSpreadsheetWorkbook(withNativePictures);
+    if (selectedProject) {
+      const { address, value } = selectedProject;
+      const cells = new Map(preflight.cells);
+      const style = cells.get(address)?.style ?? 0;
+      cells.set(address, {
+        ...spreadsheetCellPosition(address),
+        address,
+        formula: null,
+        hasCachedValue: true,
+        style,
+        type: "str",
+        value,
+      });
+      attachmentData = await prepareAttachments(contract, savedData, {
+        ...preflight,
+        cells,
+      });
+    } else {
+      attachmentData = await prepareAttachments(contract, savedData, preflight);
+    }
+  }
   const attachedRows =
     contract.table && tableBody
       ? canonicalTableAttachments(
@@ -606,6 +702,55 @@ export const prepareSpreadsheetOperation = async (
           tableBody.lastRow - tableBody.firstRow + 1
         )
       : new Map<number, Record<string, TableAttachment>>();
+  if (
+    tableBody &&
+    contract.table?.columns.some(
+      (column) => column.type === "boolean" && !column.computed
+    )
+  ) {
+    const { table } = contract;
+    const attachmentColumns = table.columns
+      .filter((column) => column.attachment)
+      .map((column) => column.key);
+    const active = new Set<number>();
+    const cleared = new Set<number>();
+    for (const index of attachedRows.keys()) {
+      active.add(tableBody.firstRow + index);
+    }
+    if (attachmentColumns.length) {
+      const priorRows = canonicalTableAttachments(
+        savedData,
+        table.key,
+        attachmentColumns,
+        tableBody.lastRow - tableBody.firstRow + 1
+      );
+      for (const index of priorRows.keys()) {
+        if (!attachedRows.has(index)) {
+          cleared.add(tableBody.firstRow + index);
+        }
+      }
+    }
+    if (selectedProject) {
+      const { row } = spreadsheetCellPosition(selectedProject.address);
+      if (row >= tableBody.firstRow && row <= tableBody.lastRow) {
+        active.add(row);
+      }
+    }
+    if (active.size || cleared.size) {
+      projectedBytes = projectNativeSpreadsheet(
+        baseBytes,
+        previous,
+        current,
+        contract,
+        locked,
+        { active, cleared }
+      );
+      projected =
+        projectedBytes === baseBytes
+          ? previous
+          : readSpreadsheetWorkbook(projectedBytes);
+    }
+  }
   const attachmentWrites = [...spreadsheetAttachmentSlots(contract)].map(
     (slot) => ({
       link:
@@ -623,27 +768,27 @@ export const prepareSpreadsheetOperation = async (
       ...(link ? { hyperlink: { target: link, tooltip: undefined } } : {}),
     });
   }
-  const result = await processSpreadsheet(unprotectSpreadsheet(baseBytes), {
-    bindings: storedSpreadsheetBindings(contract),
-    clearRanges: [
-      ...inputs.map(rangeAddress),
-      ...attachmentWrites.map(({ slot }) => slot.address),
-    ],
-    heartbeat,
-    values,
-    ...(rowChange && contract.table
-      ? {
-          rowChange: {
-            action: rowChange.action,
-            bodyName: contract.table.anchor,
-            index: rowChange.index,
-            inputColumns: contract.table.columns
-              .filter((column) => !column.computed)
-              .map((column) => column.offset),
-          },
-        }
-      : {}),
-  });
+  const result = await processSpreadsheet(
+    unprotectSpreadsheet(projectedBytes),
+    {
+      bindings,
+      clearRanges: attachmentWrites.map(({ slot }) => slot.address),
+      heartbeat,
+      values,
+      ...(rowChange && contract.table
+        ? {
+            rowChange: {
+              action: rowChange.action,
+              bodyName: contract.table.anchor,
+              index: rowChange.index,
+              inputColumns: contract.table.columns
+                .filter((column) => !column.computed)
+                .map((column) => column.offset),
+            },
+          }
+        : {}),
+    }
+  );
   const workbook = readSpreadsheetWorkbook(result.workbook);
   const nextContract = resolveSpreadsheetContract(
     storedSpreadsheetBindings(contract),
@@ -675,6 +820,21 @@ export const prepareSpreadsheetOperation = async (
       409,
       "attachment_row_mapping_unproven",
       "จำนวนแถวเปลี่ยนโดยไม่มีคำสั่งที่รองรับ"
+    );
+  }
+  if (
+    !typedSpreadsheetRoundtripMatches(
+      projected,
+      workbook,
+      contract,
+      nextContract,
+      rowChange
+    )
+  ) {
+    fail(
+      409,
+      "attachment_row_mapping_unproven",
+      "ยืนยันข้อมูลในเอกสารหลังคำนวณไม่ได้ ข้อมูลเดิมยังอยู่"
     );
   }
   const expectedLinks = new Map<string, string>();
@@ -764,10 +924,7 @@ export const prepareSpreadsheetOperation = async (
           const before = `${spreadsheetColumnName(tableBody.firstColumn + column.offset)}${tableBody.firstRow + oldIndex + 1}`;
           const after = `${spreadsheetColumnName(nextBody.firstColumn + nextColumn.offset)}${nextBody.firstRow + newIndex + 1}`;
           const expectedValue =
-            expected.get(before) ??
-            (column.source === "pdms-project-name"
-              ? (previous.cells.get(before)?.value ?? null)
-              : null);
+            expected.get(before) ?? projected.cells.get(before)?.value ?? null;
           const actual = workbook.cells.get(after);
           const actualValue = actual?.value ?? null;
           if (
@@ -813,7 +970,8 @@ export const prepareSpreadsheetOperation = async (
     };
   }
   const withPictures = overlaySpreadsheetPictures(
-    result.workbook,
+    restoreTypedSpreadsheetDateDisplay(workbook, nextContract) ??
+      result.workbook,
     nextContract,
     restoreSpreadsheetPictureFrames(pictures, frames),
     { lockPosition: true }
@@ -823,23 +981,24 @@ export const prepareSpreadsheetOperation = async (
   if (hasSpreadsheetAttachments(contract)) {
     validateAttachmentProjection(finalWorkbook, nextContract, expectedLinks);
   }
-  const extracted = extractSpreadsheetData(
-    finalWorkbook,
+  const extracted = extractTypedSpreadsheetAnswers(
+    finalBytes,
     nextContract,
     metadata.action === "submit" || metadata.action === "save-correction",
     attachmentData
   );
-  if (
-    extracted.errors.length &&
-    metadata.action !== "save-draft" &&
-    metadata.action !== "save-correction-workspace"
-  ) {
-    throw new SpreadsheetValidationError(extracted.errors);
+  if (extracted.errors.length) {
+    throw new SpreadsheetValidationError(
+      describeSpreadsheetIssues(nextContract, extracted.errors, locked)
+    );
   }
   if (hasSpreadsheetAttachments(contract)) {
     checkAttachmentJsonBytes(extracted.data);
   }
   metadata.data = extracted.data;
   metadata.spreadsheetErrors = extracted.errors;
-  return finalBytes;
+  return decorateSpreadsheetCheckboxes(
+    finalBytes,
+    storedSpreadsheetBindings(nextContract)
+  );
 };

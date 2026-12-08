@@ -10,6 +10,7 @@ import {
 import { validateResponseDocument } from "../documents/native-eligibility";
 import { commitAttachmentBatch } from "../ecm/attachments";
 import { lockAttachmentLedger } from "../ecm/identity";
+import { spreadsheetBindingsForTemplate } from "../forms/spreadsheet-fields";
 import { fail, HttpError } from "../http/errors";
 import { jsonRecord } from "../http/input";
 // oxlint-disable func-style prefer-destructuring no-await-in-loop no-use-before-define no-nested-ternary complexity no-shadow -- Route modules keep declaration order and sequential persistence invariants.
@@ -427,6 +428,10 @@ export async function completeCorrectionOperation(
   if (metadata.documentKind !== "xlsx") {
     await validateResponseDocument(response.publishedTemplateId, bytes, true);
   }
+  const spreadsheetBindings =
+    metadata.documentKind === "xlsx"
+      ? await spreadsheetBindingsForTemplate(response.publishedTemplateId)
+      : undefined;
   const cleanupObjectKeys = [
     metadata.stagedObjectKey,
     metadata.workspaceObjectKey,
@@ -485,7 +490,9 @@ export async function completeCorrectionOperation(
       const correction = await tx.correction.create({
         data: {
           actorId,
-          changedData: jsonValue(changedResponseData(previousData, data)),
+          changedData: jsonValue(
+            changedResponseData(previousData, data, spreadsheetBindings)
+          ),
           data: jsonValue(data),
           documentKey: nextDocumentKey,
           objectKey: metadata.finalObjectKey,

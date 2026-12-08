@@ -30,6 +30,7 @@ import { createOperation } from "../operations/create";
 import { updateOperationFailed } from "../operations/lifecycle";
 import type { OperationMetadata } from "../operations/model";
 import { operationTypeForAction } from "../operations/model";
+import { SpreadsheetValidationError } from "../operations/spreadsheet-document";
 import { objectKey } from "../storage";
 import { attachmentSlotKey } from "./attachment-data";
 
@@ -435,9 +436,12 @@ export const startAttachmentOperation = async (options: {
         "แนบไฟล์ไม่สำเร็จ คำตอบเดิมยังอยู่ แต่ยังยืนยันเนื้อหาไฟล์ที่ URL เดิมไม่ได้ กรุณาติดต่อผู้ดูแล";
       if (
         error instanceof HttpError ||
-        (error instanceof Error && error.name === "SpreadsheetValidationError")
+        error instanceof SpreadsheetValidationError
       ) {
-        errorMessage = error.message;
+        errorMessage =
+          error instanceof SpreadsheetValidationError
+            ? "ยังไม่ได้บันทึก กรุณาตรวจสอบช่องกรอกที่ระบุ"
+            : error.message;
       }
       if (batch && batch.state !== "canceled") {
         const detail = error instanceof HttpError ? `${error.message} ` : "";
@@ -451,6 +455,9 @@ export const startAttachmentOperation = async (options: {
           errorMessage,
           ...(error instanceof HttpError
             ? { attachmentErrorReason: error.code }
+            : {}),
+          ...(error instanceof SpreadsheetValidationError
+            ? { validationErrors: error.errors }
             : {}),
         }
       );

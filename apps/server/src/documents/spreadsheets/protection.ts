@@ -7,6 +7,7 @@ import {
 } from "../package";
 import type { SpreadsheetContract, SpreadsheetRange } from "./contract";
 import { spreadsheetColumnName } from "./contract";
+import { refreshSpreadsheetValidationAlerts } from "./validation";
 import { readSpreadsheetWorkbook } from "./workbook";
 import type { SpreadsheetCell, SpreadsheetWorkbook } from "./workbook";
 import {
@@ -30,20 +31,31 @@ export const spreadsheetInputRanges = (
   contract: SpreadsheetContract,
   locked: ReadonlySet<string> = new Set()
 ): SpreadsheetRange[] => {
-  const ranges = contract.fields
-    .filter(
+  const ranges: SpreadsheetRange[] = [];
+  for (const field of contract.fields) {
+    const range = contract.locations[field.anchor] as SpreadsheetRange;
+    const address = `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`;
+    if (
+      !field.computed &&
+      !field.source &&
+      !field.attachment &&
+      field.type !== "picture" &&
+      !field.unbound &&
+      !locked.has(field.id) &&
+      !locked.has(field.key) &&
+      !locked.has(address)
+    ) {
+      ranges.push(range);
+    }
+  }
+  if (contract.table) {
+    const body = contract.locations[contract.table.anchor] as SpreadsheetRange;
+    for (const column of contract.table.columns.filter(
       (field) =>
         !field.computed &&
         !field.source &&
         !field.attachment &&
-        field.type !== "picture" &&
-        !locked.has(field.key)
-    )
-    .map((field) => contract.locations[field.anchor] as SpreadsheetRange);
-  if (contract.table) {
-    const body = contract.locations[contract.table.anchor] as SpreadsheetRange;
-    for (const column of contract.table.columns.filter(
-      (field) => !field.computed && !field.source && !field.attachment
+        !locked.has(field.id)
     )) {
       ranges.push({
         ...body,
@@ -126,6 +138,7 @@ const validateAttachmentCellProtection = (
   }
 };
 
+// oxlint-disable-next-line complexity -- Verify native edits against trusted worksheet structure and cell permissions.
 export const validateSpreadsheetEdits = (
   previous: SpreadsheetWorkbook,
   current: SpreadsheetWorkbook,
@@ -134,6 +147,7 @@ export const validateSpreadsheetEdits = (
 ): void => {
   if (
     previous.sheet !== current.sheet ||
+    previous.date1904 !== current.date1904 ||
     JSON.stringify(previous.merges) !== JSON.stringify(current.merges)
   ) {
     throw new Error("The worksheet structure was changed");
@@ -142,6 +156,9 @@ export const validateSpreadsheetEdits = (
     if (JSON.stringify(current.names.get(name)) !== JSON.stringify(range)) {
       throw new Error(`The field position was changed: ${name}`);
     }
+  }
+  if (previous.names.size !== current.names.size) {
+    throw new Error("A field position was added");
   }
   if (contract.table?.columns.some((column) => column.attachment)) {
     validateAttachmentTableStructure(previous, current);
@@ -159,8 +176,20 @@ export const validateSpreadsheetEdits = (
     if (!cell) {
       continue;
     }
+    if (address !== `${spreadsheetColumnName(cell.column)}${cell.row + 1}`) {
+      throw new Error(`Invalid worksheet cell address: ${address}`);
+    }
     if (
-      inputs.some((range) => inputRangeContains(range, cell.row, cell.column))
+      !locked.has(address) &&
+      typeof before?.formula !== "string" &&
+      inputs.some((range) =>
+        inputRangeContains(range, cell.row, cell.column)
+      ) &&
+      !previous.merges.some(
+        (merge) =>
+          inputRangeContains(merge, cell.row, cell.column) &&
+          (cell.row !== merge.firstRow || cell.column !== merge.firstColumn)
+      )
     ) {
       if (after?.formula !== null && after?.formula !== undefined) {
         throw new Error(`Input cannot contain a formula: ${address}`);
@@ -233,12 +262,13 @@ const columnOf = (address: string): number => {
   return column - 1;
 };
 
-export const protectSpreadsheet = (
-  bytes: Uint8Array,
+// oxlint-disable-next-line complexity -- Apply worksheet, cell, and workbook structure protection together.
+const protectSpreadsheetWorkbook = (
+  workbook: SpreadsheetWorkbook,
   contract: SpreadsheetContract,
-  locked: ReadonlySet<string> = new Set()
+  locked: ReadonlySet<string>,
+  editableOpening = false
 ): Uint8Array => {
-  const workbook = readSpreadsheetWorkbook(bytes);
   const { archive } = workbook;
   const ranges = spreadsheetInputRanges(contract, locked);
   const potentialCells = ranges.reduce(
@@ -293,6 +323,9 @@ export const protectSpreadsheet = (
   const sheet = spreadsheetXmlTree(
     templateArchiveText(archive, workbook.sheetPath)
   );
+  if (editableOpening) {
+    refreshSpreadsheetValidationAlerts(sheet, workbook, contract);
+  }
   const [sheetData] = spreadsheetXmlChildren(sheet, "sheetData");
   if (!sheetData) {
     throw new Error("The workbook has no worksheet data");
@@ -328,6 +361,12 @@ export const protectSpreadsheet = (
         column += 1
       ) {
         const address = `${spreadsheetColumnName(column)}${rowNumber + 1}`;
+        if (
+          locked.has(address) ||
+          typeof workbook.cells.get(address)?.formula === "string"
+        ) {
+          continue;
+        }
         let cell = cells.get(address);
         if (!cell) {
           cell = spreadsheetXmlElement(row, "c", { r: address });
@@ -393,6 +432,48 @@ export const protectSpreadsheet = (
   }
   // SpreadsheetML requires workbookProtection before bookViews, not only sheets.
   const [bookViews] = spreadsheetXmlChildren(book, "bookViews");
+  const protectHelperSheets = () => {
+    const visible = spreadsheetXmlChildren(sheets, "sheet").findIndex(
+      (node) => node.attributes.name === workbook.sheet
+    );
+    if (bookViews && visible !== -1) {
+      for (const view of spreadsheetXmlChildren(bookViews, "workbookView")) {
+        view.attributes.activeTab = String(visible);
+        view.attributes.firstSheet = String(visible);
+      }
+    }
+    // Some native clients select a hidden options sheet when restoring an opening.
+    for (const part of Object.keys(archive)) {
+      if (
+        part === workbook.sheetPath ||
+        !/^xl\/worksheets\/[^/]+\.xml$/u.test(part)
+      ) {
+        continue;
+      }
+      const helper = spreadsheetXmlTree(templateArchiveText(archive, part));
+      const [data] = spreadsheetXmlChildren(helper, "sheetData");
+      if (!data) {
+        continue;
+      }
+      helper.children = helper.children.filter(
+        (node) =>
+          typeof node === "string" ||
+          node.name.split(":").at(-1) !== "sheetProtection"
+      );
+      helper.children.splice(
+        helper.children.indexOf(data) + 1,
+        0,
+        spreadsheetXmlElement(helper, "sheetProtection", {
+          objects: "1",
+          password: "DAA7",
+          scenarios: "1",
+          sheet: "1",
+        })
+      );
+      archive[part] = strToU8(serializeSpreadsheetXml(helper));
+    }
+  };
+  protectHelperSheets();
   book.children.splice(
     book.children.indexOf(bookViews ?? sheets),
     0,
@@ -412,3 +493,15 @@ export const protectSpreadsheet = (
   }
   return zipSync(archive, { level: 6 });
 };
+export const protectSpreadsheet = (
+  bytes: Uint8Array,
+  contract: SpreadsheetContract,
+  locked: ReadonlySet<string> = new Set()
+): Uint8Array =>
+  protectSpreadsheetWorkbook(readSpreadsheetWorkbook(bytes), contract, locked);
+
+export const protectSpreadsheetOpening = (
+  workbook: SpreadsheetWorkbook,
+  contract: SpreadsheetContract,
+  locked: ReadonlySet<string>
+): Uint8Array => protectSpreadsheetWorkbook(workbook, contract, locked, true);
