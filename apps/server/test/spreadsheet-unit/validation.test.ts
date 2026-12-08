@@ -208,6 +208,61 @@ describe("authoritative spreadsheet validation", () => {
     );
   });
 
+  test("moves legacy picture rules without a placeholder and preserves unrelated validation", () => {
+    const bindings = fixtureBindings();
+    const [picture] = bindings.fields;
+    if (!picture) {
+      throw new Error("Missing fixture field");
+    }
+    picture.type = "picture";
+    const legacy =
+      'type="none" errorTitle="Invalid value" error="Enter a valid value for Agency"';
+    const custom =
+      '<dataValidation sqref="A1:B1 E9:E10" type="custom"><formula1>LEN(A1)&lt;50</formula1></dataValidation>';
+    const original = mutatePart(
+      fixtureWorkbook(),
+      "xl/worksheets/sheet1.xml",
+      (xml) =>
+        xml.replace(
+          "</worksheet>",
+          `<dataValidations count="2"><dataValidation ${legacy} sqref="A1"/>${custom}</dataValidations><extLst><ext uri="{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:dataValidations count="1"><x14:dataValidation ${legacy}><xm:sqref>A1 E9</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>`
+        )
+    );
+    const previous = readSpreadsheetWorkbook(original);
+    const moved = mutatePart(original, "xl/workbook.xml", (xml) =>
+      xml.replace("$A$1:$B$1", "$E$9")
+    );
+    const inserted = applySpreadsheetValidation(moved, bindings, {
+      bindings,
+      workbook: previous,
+    });
+    for (const [bytes, expected] of [
+      [inserted, "E9"],
+      [
+        applySpreadsheetValidation(
+          mutatePart(inserted, "xl/workbook.xml", (xml) =>
+            xml.replace("$E$9", "$A$1:$B$1")
+          ),
+          bindings,
+          { bindings, workbook: readSpreadsheetWorkbook(inserted) }
+        ),
+        "A1",
+      ],
+    ] as const) {
+      const rules = descendants(workbookXml(bytes).sheet, "dataValidation");
+      const pictures = rules.filter(
+        (rule) => (rule.attributes.type ?? "none") === "none"
+      );
+      expect(pictures.map((rule) => rule.attributes.sqref)).toEqual([expected]);
+      const foreign = rules.find(
+        (rule) => rule.attributes.sqref === "A1:B1 E9:E10"
+      );
+      expect(foreign && descendants(foreign, "formula1")[0]?.text).toBe(
+        "LEN(A1)<50"
+      );
+    }
+  });
+
   test("diagnosis rejects the inverted date operator and a bound from the wrong date system", () => {
     const bindings = fixtureBindings();
     const canonical = applySpreadsheetValidation(fixtureWorkbook(), bindings);

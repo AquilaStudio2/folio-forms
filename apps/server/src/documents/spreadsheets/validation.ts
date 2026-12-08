@@ -716,6 +716,17 @@ export const applySpreadsheetValidation = (
     return name;
   };
   const fields = validationPlacements(contract, workbook.names);
+  const sheet = spreadsheetXmlTree(
+    templateArchiveText(archive, workbook.sheetPath)
+  );
+  const oldFields = previous
+    ? validationPlacements(previous.bindings, previous.workbook.names)
+    : [];
+  const oldPictureHints = oldFields.some(
+    ({ field }) => field.type === "picture" && !generatesValidation(field)
+  )
+    ? worksheetValidations(sheet, workbook.sheet)
+    : [];
   const managed: SpreadsheetRange[] = [];
   for (const { field, range } of fields) {
     if (!range || !generatesValidation(field)) {
@@ -760,27 +771,52 @@ export const applySpreadsheetValidation = (
     }
     rules.children.push(rule);
   }
-  const sheet = spreadsheetXmlTree(
-    templateArchiveText(archive, workbook.sheetPath)
-  );
-  const retired = previous
-    ? validationPlacements(previous.bindings, previous.workbook.names).flatMap(
-        ({ field, range }) => {
-          if (!range || !generatesValidation(field)) {
-            return [];
-          }
-          const moved = fields.find(
-            (entry) => entry.field.id === field.id
-          )?.range;
-          return moved && rangeAddress(moved) !== rangeAddress(range)
-            ? [
-                { field, range },
-                { field, range: moved },
-              ]
-            : [{ field, range }];
-        }
-      )
-    : [];
+  const retired = oldFields.flatMap(({ field, range }) => {
+    if (!range) {
+      return [];
+    }
+    const moved = fields.find((entry) => entry.field.id === field.id)?.range;
+    if (!generatesValidation(field)) {
+      // Legacy picture Rules have no placeholder, but keep their cell-level hint.
+      if (
+        field.type !== "picture" ||
+        field.computed ||
+        field.source ||
+        !moved
+      ) {
+        return [];
+      }
+      const hint = oldPictureHints.find(
+        (entry) =>
+          hasFolioAlert(entry.rule, field) &&
+          entry.ranges.some(
+            (target) =>
+              spreadsheetRangesOverlap(target, range) ||
+              spreadsheetRangesOverlap(target, moved)
+          )
+      );
+      if (!hint) {
+        return [];
+      }
+      const attributes = Object.fromEntries(
+        Object.entries(hint.rule.attributes).filter(
+          ([name]) => !name.includes(":")
+        )
+      );
+      rules.children.push(
+        spreadsheetXmlElement(rules, "dataValidation", {
+          ...attributes,
+          sqref: `${spreadsheetColumnName(moved.firstColumn)}${moved.firstRow + 1}`,
+        })
+      );
+    }
+    return moved && rangeAddress(moved) !== rangeAddress(range)
+      ? [
+          { field, range },
+          { field, range: moved },
+        ]
+      : [{ field, range }];
+  });
   removeValidationNodes(sheet, workbook.sheet, managed, retired);
   for (const existing of spreadsheetXmlChildren(sheet, "dataValidations")) {
     rules.children.unshift(
