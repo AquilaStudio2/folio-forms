@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `3eae88e9cfafc9e564b55ad815d2daafe534ad5e`
+Commit: `7478a616972468a19dd0499ff14c6b86cd09fa30`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -20,7 +20,7 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | `/admin/forms/new` | `apps/web/src/routes/admin/forms/new.tsx:367` |
 | `/admin/` | `apps/web/src/routes/admin/index.tsx:5` |
 | `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:304` |
-| `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:607` |
+| `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:629` |
 | `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:500` |
 | `/admin/results` | `apps/web/src/routes/admin/results.tsx:5` |
 | `/admin/storage-templates` | `apps/web/src/routes/admin/storage-templates.tsx:478` |
@@ -111,15 +111,15 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | POST | `/api/responses/:id/attachment-operations/:checkpoint/recover` | `apps/server/src/routes/response-actions.ts:155` |
 | POST | `/api/forms/:publicId/draft` | `apps/server/src/routes/response-actions.ts:168` |
 | POST | `/api/forms/:publicId/submit` | `apps/server/src/routes/response-actions.ts:388` |
-| GET | `/api/responses/deletion-status` | `apps/server/src/routes/responses.ts:69` |
-| GET | `/api/responses/:id/attachment-status` | `apps/server/src/routes/responses.ts:73` |
-| GET | `/api/responses/me` | `apps/server/src/routes/responses.ts:99` |
-| GET | `/api/responses/:id/corrections` | `apps/server/src/routes/responses.ts:133` |
-| POST | `/api/responses/:id/editor-export/:format` | `apps/server/src/routes/responses.ts:265` |
-| GET | `/api/responses/:id/draft/viewer-config` | `apps/server/src/routes/responses.ts:379` |
-| GET | `/api/responses/:id/draft/:format` | `apps/server/src/routes/responses.ts:422` |
-| DELETE | `/api/admin/responses/:id` | `apps/server/src/routes/responses.ts:508` |
-| DELETE | `/api/responses/:id` | `apps/server/src/routes/responses.ts:550` |
+| GET | `/api/responses/deletion-status` | `apps/server/src/routes/responses.ts:70` |
+| GET | `/api/responses/:id/attachment-status` | `apps/server/src/routes/responses.ts:74` |
+| GET | `/api/responses/me` | `apps/server/src/routes/responses.ts:100` |
+| GET | `/api/responses/:id/corrections` | `apps/server/src/routes/responses.ts:134` |
+| POST | `/api/responses/:id/editor-export/:format` | `apps/server/src/routes/responses.ts:266` |
+| GET | `/api/responses/:id/draft/viewer-config` | `apps/server/src/routes/responses.ts:380` |
+| GET | `/api/responses/:id/draft/:format` | `apps/server/src/routes/responses.ts:423` |
+| DELETE | `/api/admin/responses/:id` | `apps/server/src/routes/responses.ts:545` |
+| DELETE | `/api/responses/:id` | `apps/server/src/routes/responses.ts:587` |
 | GET | `/api/admin/results/attachment-follow-up` | `apps/server/src/routes/results.ts:371` |
 | POST | `/api/admin/results/attachment-follow-up/:operationId/settle` | `apps/server/src/routes/results.ts:383` |
 | POST | `/api/admin/results/attachment-follow-up/:operationId/cancel` | `apps/server/src/routes/results.ts:399` |

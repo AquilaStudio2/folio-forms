@@ -2,6 +2,7 @@ import {
   prisma,
   AuditOutcome,
   ResponseStatus,
+  OperationStatus,
   FieldType,
 } from "@onlyoffice/db";
 // oxlint-disable func-style prefer-destructuring no-await-in-loop no-use-before-define no-nested-ternary complexity no-shadow -- Route modules keep declaration order and sequential persistence invariants.
@@ -421,7 +422,7 @@ export function registerResponseRoutes(
     )
     .get(
       "/api/responses/:id/draft/:format",
-      async ({ request, params, set }) => {
+      async ({ request, params, query, set }) => {
         const identity = await requireIdentity(request);
         validateId(params.id, "Response");
         if (
@@ -439,13 +440,39 @@ export function registerResponseRoutes(
         if (!response) {
           fail(404, "not_found", "Response was not found");
         }
-        if (response.userId !== identity.id && identity.role !== "viewer") {
+        const documentExport =
+          params.format === "docx" || params.format === "xlsx";
+        if (
+          response.userId !== identity.id &&
+          identity.role !== "viewer" &&
+          !(identity.role === "admin" && documentExport)
+        ) {
           fail(403, "forbidden", "You may only export your own Draft");
         }
         if (response.status !== ResponseStatus.draft) {
           fail(409, "draft_unavailable", "Only a Draft can be exported");
         }
-        if (await activeOperationForResponse(response.id)) {
+        if (
+          query.draftUpdatedAt !== undefined &&
+          query.draftUpdatedAt !== response.updatedAt.toISOString()
+        ) {
+          fail(409, "stale_draft", "The Draft snapshot is no longer current");
+        }
+        const saveInProgress =
+          identity.role === "admin" && documentExport
+            ? Boolean(
+                await prisma.operation.findFirst({
+                  select: { id: true },
+                  where: {
+                    responseId: response.id,
+                    status: {
+                      in: [OperationStatus.pending, OperationStatus.processing],
+                    },
+                  },
+                })
+              )
+            : await activeOperationForResponse(response.id);
+        if (saveInProgress) {
           fail(409, "operation_in_progress", "The Draft is still being saved");
         }
         if (params.format === "json") {
@@ -462,27 +489,37 @@ export function registerResponseRoutes(
         if (!(await objectExists(response.draftObjectKey))) {
           fail(404, "document_unavailable", "Draft document is unavailable");
         }
-        if (params.format === "docx" || params.format === "xlsx") {
+        if (documentExport) {
           if (params.format !== response.form.documentKind) {
             fail(404, "not_found", "This document format is unavailable");
           }
-          return new Response(
+          const body =
             response.form.documentKind === "xlsx"
               ? await responseSpreadsheetExport(
                   await readObject(response.draftObjectKey),
                   response.publishedTemplateId
                 )
-              : streamObject(response.draftObjectKey),
-            {
-              headers: {
-                "Content-Disposition": `attachment; filename="response-${response.id}.${response.form.documentKind}"`,
-                "Content-Type":
-                  response.form.documentKind === "xlsx"
-                    ? XLSX_CONTENT_TYPE
-                    : DOCX_CONTENT_TYPE,
-              },
-            }
-          );
+              : streamObject(response.draftObjectKey);
+          if (identity.role === "admin") {
+            await createResponseAudit({
+              action: "export_response",
+              actorId: identity.id,
+              outcome: AuditOutcome.success,
+              safeMetadata: { format: params.format, state: "draft" },
+              targetId: response.id,
+              targetType: "response",
+            });
+          }
+          return new Response(body, {
+            headers: {
+              "Cache-Control": "no-store",
+              "Content-Disposition": `attachment; filename="response-${response.id}.${response.form.documentKind}"`,
+              "Content-Type":
+                response.form.documentKind === "xlsx"
+                  ? XLSX_CONTENT_TYPE
+                  : DOCX_CONTENT_TYPE,
+            },
+          });
         }
         const pdf =
           response.form.documentKind === "xlsx"

@@ -309,19 +309,35 @@ const AdminResultDetailPage = ({ responseId }: { responseId: string }) => {
     format: "docx" | "xlsx" | "pdf",
     revision: number
   ) => {
-    if (!result?.submissionId || downloading) {
+    if (!result || downloading) {
+      return;
+    }
+    const isSavedDraft = result.state === "draft";
+    if (
+      isSavedDraft
+        ? !canManage || !result.document.available || format === "pdf"
+        : !result.submissionId
+    ) {
       return;
     }
     setDownloading(`${format}-${revision}`);
     setDownloadError(null);
     try {
-      const query = `?revision=${revision}`;
-      await downloadArtifact(
-        `/api/submissions/${result.submissionId}/${format}${query}`,
-        `submission-${result.submissionId}-${revision}.${format}`
+      await (isSavedDraft
+        ? downloadArtifact(
+            `/api/responses/${responseId}/draft/${format}?draftUpdatedAt=${encodeURIComponent(result.updatedAt)}`,
+            `response-${responseId}.${format}`
+          )
+        : downloadArtifact(
+            `/api/submissions/${result.submissionId}/${format}?revision=${revision}`,
+            `submission-${result.submissionId}-${revision}.${format}`
+          ));
+    } catch (caughtError) {
+      setDownloadError(
+        caughtError instanceof ApiError && caughtError.code === "stale_draft"
+          ? "ฉบับร่างมีการเปลี่ยนแปลง กรุณาเปิดรายละเอียดใหม่"
+          : "ส่งออกไฟล์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"
       );
-    } catch {
-      setDownloadError("ส่งออกไฟล์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
     } finally {
       setDownloading(null);
     }
@@ -393,6 +409,8 @@ const AdminResultDetailPage = ({ responseId }: { responseId: string }) => {
   } else if (isDraft && result.document.available) {
     viewerConfigUrl = `${viewerPath}?draftUpdatedAt=${encodeURIComponent(result.updatedAt)}`;
   }
+  const documentFormat = result.documentKind ?? "docx";
+  const canDownloadDraft = isDraft && canManage && result.document.available;
   let submittedDataLabel = "ข้อมูลต้นฉบับของ Submission";
   if (selectedRevision > 0) {
     submittedDataLabel = `ข้อมูล Correction ${selectedRevision}`;
@@ -496,8 +514,9 @@ const AdminResultDetailPage = ({ responseId }: { responseId: string }) => {
             <Notice>
               <strong>ฉบับร่างอ่านได้อย่างเดียว</strong>
               <div>
-                หน้านี้แสดงฉบับร่างที่บันทึกไว้สำหรับอ่านเท่านั้น
-                การดาวน์โหลดจากหน้านี้ใช้ได้กับคำตอบที่ส่งแล้ว
+                {canManage
+                  ? "ดาวน์โหลดได้เฉพาะไฟล์ฉบับร่างที่บันทึกแล้ว ไม่รวมการแก้ไขที่ยังไม่ได้บันทึก"
+                  : "หน้านี้แสดงฉบับร่างที่บันทึกไว้สำหรับอ่านเท่านั้น"}
               </div>
             </Notice>
           ) : (
@@ -558,30 +577,33 @@ const AdminResultDetailPage = ({ responseId }: { responseId: string }) => {
           </p>
           <SubmissionResultViewer
             actions={
-              isSubmitted ? (
+              isSubmitted || canDownloadDraft ? (
                 <>
                   <Button
-                    disabled={downloading !== null || !selectedRevisionRecord}
-                    onClick={() =>
-                      download(result.documentKind ?? "docx", selectedRevision)
+                    disabled={
+                      downloading !== null ||
+                      (isSubmitted && !selectedRevisionRecord)
                     }
+                    onClick={() => download(documentFormat, selectedRevision)}
                     size="sm"
                     variant="secondary"
                   >
                     <FileText size={16} />
-                    {result.documentKind === "xlsx"
+                    {documentFormat === "xlsx"
                       ? "ดาวน์โหลด Excel"
                       : "ดาวน์โหลด DOCX"}
                   </Button>
-                  <Button
-                    disabled={downloading !== null || !selectedRevisionRecord}
-                    onClick={() => download("pdf", selectedRevision)}
-                    size="sm"
-                    variant="secondary"
-                  >
-                    <FileText size={16} />
-                    ดาวน์โหลด PDF
-                  </Button>
+                  {isSubmitted ? (
+                    <Button
+                      disabled={downloading !== null || !selectedRevisionRecord}
+                      onClick={() => download("pdf", selectedRevision)}
+                      size="sm"
+                      variant="secondary"
+                    >
+                      <FileText size={16} />
+                      ดาวน์โหลด PDF
+                    </Button>
+                  ) : null}
                 </>
               ) : undefined
             }

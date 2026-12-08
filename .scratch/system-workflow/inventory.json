@@ -1,7 +1,7 @@
 {
-  "commit": "3eae88e9cfafc9e564b55ad815d2daafe534ad5e",
+  "commit": "7478a616972468a19dd0499ff14c6b86cd09fa30",
   "branch": "main",
-  "source_fingerprint": "ed7c5ec6ae08778c963f60da0bda5fad7b2f49090744f0c8b13e80bc3525789a",
+  "source_fingerprint": "1f0705734096e0b54ed44f1256b7848a5634295a4b531f1b69564f21bbab2523",
   "source_files": 316,
   "pages": [
     {
@@ -57,7 +57,7 @@
     {
       "route": "/admin/results/$responseId/",
       "file": "apps/web/src/routes/admin/results/$responseId/index.tsx",
-      "line": 607
+      "line": 629
     },
     {
       "route": "/admin/results/",
@@ -561,55 +561,55 @@
       "method": "GET",
       "path": "/api/responses/deletion-status",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 69
+      "line": 70
     },
     {
       "method": "GET",
       "path": "/api/responses/:id/attachment-status",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 73
+      "line": 74
     },
     {
       "method": "GET",
       "path": "/api/responses/me",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 99
+      "line": 100
     },
     {
       "method": "GET",
       "path": "/api/responses/:id/corrections",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 133
+      "line": 134
     },
     {
       "method": "POST",
       "path": "/api/responses/:id/editor-export/:format",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 265
+      "line": 266
     },
     {
       "method": "GET",
       "path": "/api/responses/:id/draft/viewer-config",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 379
+      "line": 380
     },
     {
       "method": "GET",
       "path": "/api/responses/:id/draft/:format",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 422
+      "line": 423
     },
     {
       "method": "DELETE",
       "path": "/api/admin/responses/:id",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 508
+      "line": 545
     },
     {
       "method": "DELETE",
       "path": "/api/responses/:id",
       "file": "apps/server/src/routes/responses.ts",
-      "line": 550
+      "line": 587
     },
     {
       "method": "GET",

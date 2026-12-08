@@ -12,6 +12,7 @@ import {
   jsonHeaders,
   signIn,
 } from "../fixtures/http";
+import { fixtureWorkbook } from "../spreadsheet-unit/fixture";
 
 const app = createApp({
   legacySso: null,
@@ -22,7 +23,7 @@ const app = createApp({
   },
 });
 
-async function fixture() {
+async function fixture(documentKind: "docx" | "xlsx" = "docx") {
   const password = "Viewer-regression-password!";
   const viewer = await createCredentialFixture({
     email: `viewer-${crypto.randomUUID()}@example.test`,
@@ -38,13 +39,19 @@ async function fixture() {
     name: "Owner",
     password,
   });
-  const objectKey = `tests/viewer/${crypto.randomUUID()}.docx`;
-  await putObject(
-    objectKey,
-    docxXmlFixture({ document: contentControlDocument("") })
-  );
+  const objectKey = `tests/viewer/${crypto.randomUUID()}.${documentKind}`;
+  const savedBytes =
+    documentKind === "xlsx"
+      ? fixtureWorkbook({
+          cells: [{ address: "A1", value: "Saved workbook fixture" }],
+          merges: [],
+          names: { folio_name: "'Form'!$A$1" },
+        })
+      : docxXmlFixture({ document: contentControlDocument("") });
+  await putObject(objectKey, savedBytes);
   const form = await prisma.form.create({
     data: {
+      documentKind,
       publicId: crypto.randomUUID().replaceAll("-", ""),
       publishedTemplate: {
         create: {
@@ -55,6 +62,15 @@ async function fixture() {
               configurationHash: "fixture",
               fields: {
                 create: {
+                  ...(documentKind === "xlsx"
+                    ? {
+                        binding: {
+                          anchor: "folio_name",
+                          computed: false,
+                          id: "folio_name",
+                        },
+                      }
+                    : {}),
                   label: "Name",
                   position: 0,
                   tag: "name",
@@ -97,11 +113,8 @@ async function fixture() {
     },
   });
   const ownDraftId = crypto.randomUUID();
-  const ownDraftObjectKey = `responses/${ownDraftId}/draft.docx`;
-  await putObject(
-    ownDraftObjectKey,
-    docxXmlFixture({ document: contentControlDocument("") })
-  );
+  const ownDraftObjectKey = `responses/${ownDraftId}/draft.${documentKind}`;
+  await putObject(ownDraftObjectKey, savedBytes);
   const ownDraft = await prisma.response.create({
     data: {
       draftData: { name: "Old own draft" },
@@ -158,6 +171,7 @@ async function fixture() {
     ownerBearer,
     request,
     response,
+    savedBytes,
     submission,
     viewer,
   };
@@ -245,6 +259,101 @@ test("VIEWER reads submission history and downloads saved results from every own
     submission: { userEmail: expect.any(String) },
   });
 });
+
+test.each(["docx", "xlsx"] as const)(
+  "Admin exports the exact saved %s Draft document of another user without changing the Draft",
+  async (format) => {
+    const f = await fixture(format);
+    const password = "Admin-draft-export-fixture!";
+    const admin = await createCredentialFixture({
+      email: `admin-draft-${crypto.randomUUID()}@example.test`,
+      name: "Admin",
+      password,
+      role: "admin",
+    });
+    const token = await bearerFor(app, admin.email, password);
+    const base = `/api/responses/${f.foreignDraft.id}/draft`;
+    const current = `draftUpdatedAt=${encodeURIComponent(f.foreignDraft.updatedAt.toISOString())}`;
+    const downloaded = await f.request(
+      `${base}/${format}?${current}`,
+      "GET",
+      undefined,
+      token
+    );
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get("content-disposition")).toContain(
+      `.${format}"`
+    );
+    expect(downloaded.headers.get("cache-control")).toBe("no-store");
+    expect(
+      Buffer.from(await downloaded.arrayBuffer()).equals(f.savedBytes)
+    ).toBe(true);
+    expect(
+      await prisma.response.findUnique({ where: { id: f.foreignDraft.id } })
+    ).toEqual(f.foreignDraft);
+
+    for (const [path, actor, status] of [
+      [`${base}/${format}`, f.ownerBearer, 403],
+      [`${base}/json`, token, 403],
+      [`${base}/pdf`, token, 403],
+      [`${base}/${format === "xlsx" ? "docx" : "xlsx"}`, token, 404],
+      [`${base}/${format}?draftUpdatedAt=2020-01-01`, token, 409],
+      [`/api/responses/${f.response.id}/draft/${format}`, token, 409],
+    ] as const) {
+      expect((await f.request(path, "GET", undefined, actor)).status).toBe(
+        status
+      );
+    }
+    const pending = await prisma.operation.create({
+      data: {
+        createdAt: new Date("2020-01-01T00:00:00Z"),
+        formId: f.form.id,
+        metadata: {
+          action: "save-draft",
+          finalObjectKey: `tests/viewer/${crypto.randomUUID()}.${format}`,
+          formId: f.form.id,
+          stagedObjectKey: `tests/viewer/${crypto.randomUUID()}.${format}`,
+        },
+        responseId: f.foreignDraft.id,
+        status: "pending",
+        targetId: f.foreignDraft.id,
+        targetType: "response",
+        type: "save_draft",
+        updatedAt: new Date("2020-01-01T00:00:00Z"),
+      },
+    });
+    const busy = await f.request(
+      `${base}/${format}?${current}`,
+      "GET",
+      undefined,
+      token
+    );
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ error: "operation_in_progress" });
+    expect(
+      await prisma.operation.findUnique({ where: { id: pending.id } })
+    ).toEqual(pending);
+    await prisma.operation.update({
+      data: { status: "failed" },
+      where: { id: pending.id },
+    });
+    const audits = await prisma.auditEvent.findMany({
+      select: { outcome: true, safeMetadata: true, targetType: true },
+      where: {
+        action: "export_response",
+        actorId: admin.id,
+        targetId: f.foreignDraft.id,
+      },
+    });
+    expect(audits).toEqual([
+      {
+        outcome: "success",
+        safeMetadata: { format, state: "draft" },
+        targetType: "response",
+      },
+    ]);
+  }
+);
 
 test("VIEWER cannot mutate even their own old responses or obtain editing credentials", async () => {
   const f = await fixture();

@@ -1,5 +1,7 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
+ทบทวนการดาวน์โหลด Response Draft ของ Admin วันที่ 5 ธันวาคม 2026 จากฐาน `7478a61697` ดู §09 การดาวน์โหลดใช้สำเนาของฉบับที่บันทึกแล้ว ไม่กู้คำขอ Save ที่ค้าง และไม่รวมงานที่ยังไม่ได้บันทึกใน editor
+
 ทบทวนหน้า Results วันที่ 4 ธันวาคม 2026 จากฐาน `d367706`: เอาส่วนติดตามไฟล์แนบ ECM ออกจากรายการคำตอบของ Admin และ Viewer โดยคง API และคำเตือนการลบไฟล์เดิม ดู §§08–10
 
 ทบทวนการเพิ่มและลบแถว Excel วันที่ 3 ธันวาคม 2026 จากฐาน `d367706`: กฎตรวจชนิดของ Folio ต้องตามช่องที่เลื่อน ไม่ค้างที่พิกัดเดิม ดู §08 การเปลี่ยนแปลงไม่ซ่อม Draft หรือ Revision ที่บันทึกไปแล้วแบบย้อนหลัง
@@ -238,7 +240,7 @@ flowchart LR
 | `/admin/forms/:formId/submissions`, Admin | ดู Submission ทุกครั้งของฟอร์มนั้น | เปิดรายละเอียด แก้ด้วย Correction หรือลบเฉพาะ `submissionId` ที่เลือก ประวัตินี้แยกจากสถานะปัจจุบันของ Response |
 | `/admin/forms/:formId/submissions/:submissionId`, Admin | อ่านข้อมูลและประวัติ Correction ของ Submission ที่เลือก | สลับ revision และดาวน์โหลด DOCX หรือ XLSX ตามชนิดฟอร์ม รวม PDF |
 | `/admin/results`, Admin และ Viewer | ค้นหาสถานะปัจจุบันของ Response ทั้งระบบ | กรอง Form, ผู้ใช้, จังหวัด, เดือน, ปีงบประมาณ, สถานะ, Correction และช่วงเวลา แล้วเปิดรายละเอียด ไม่มีส่วนติดตามไฟล์แนบ ECM |
-| `/admin/results/:responseId`, Admin และ Viewer | อ่านร่างที่บันทึก หรือ Submission ล่าสุดพร้อม Correction | มีแท็บ Document / Fields และปุ่มดาวน์โหลดชุดเดียวด้านขวาเฉพาะ submitted: Excel สำหรับ XLSX หรือ DOCX สำหรับ DOCX รวม PDF ตาม revision ที่เลือก Admin ไป Correction หรือลบ Response ได้ |
+| `/admin/results/:responseId`, Admin และ Viewer | อ่านร่างที่บันทึก หรือ Submission ล่าสุดพร้อม Correction | Admin ดาวน์โหลดสำเนา Draft ที่บันทึกแล้วเป็น Excel หรือ DOCX ตามชนิดฟอร์มได้ ทั้งสองบทบาทยังดาวน์โหลด Excel/DOCX และ PDF ของ Submission ตาม revision ที่เลือกได้ ปุ่มอยู่ด้านขวาของแถว Document / Fields |
 | `/admin/results/:responseId/correction`, Admin | แก้ Submission ที่เลือกผ่าน editor แยก | กรอกเหตุผลแล้วบันทึก Correction ใหม่; กลับรายละเอียดเมื่อไม่มี pending File/removal ใหม่ หากมีให้คง editor และเตือนก่อน explicit discard ไม่บันทึกซ้ำด้วย workspace เดิม |
 | `/admin/users`, Admin | ค้นหาและจัดการบัญชี กับคำขอเชื่อมบัญชี PDMS | สร้างบัญชี เปลี่ยนอีเมล บทบาท เปิดปิดบัญชี reset รหัส ลบบัญชีหลังลบ Responses แล้ว และอนุมัติหรือปฏิเสธการเชื่อม |
 | `/admin/storage-templates`, enabled Admin | ตั้งค่าระบบ: ส่วนแม่แบบจัดเก็บเอกสาร เลือกหัวข้อชุดเดียวเพื่อดูและเพิ่มรายการในกลุ่มนั้น | ตารางเพิ่ม/แก้ชื่อ/ย้ายหมวด และยืนยันลบ local catalog; modal แก้ไข/ลบรองรับ Cancel/Escape ไม่เปลี่ยนข้อมูล ไม่แตะไฟล์หรือ Published Template |
@@ -891,6 +893,7 @@ flowchart TD
     response["เลือก Response ปัจจุบัน"]
     state{"Response submitted อยู่หรือไม่"}
     draft["อ่าน Draft data และ saved document"]
+    draftDownload["Admin: ดาวน์โหลด Excel หรือ DOCX ของ Draft ที่เปิดอยู่"]
     submission["เลือก Submission ล่าสุด"]
     revision["เลือก Original หรือ Correction"]
     read["แท็บ Document / Fields และ actions นอก tablist"]
@@ -906,6 +909,7 @@ flowchart TD
     past["Admin submissions หรือ receipt ตาม submissionId"]
     search --> filters --> response --> state
     state -->|"ไม่ใช่"| draft --> read
+    draft -->|"Admin และมีไฟล์บันทึกแล้ว"| draftDownload
     state -->|"ใช่"| submission --> revision --> read
     read -->|"เฉพาะ submitted"| doc
     read -->|"เฉพาะ submitted"| pdf
@@ -960,7 +964,7 @@ ADR 0003 ยังรักษาคำตอบ project-name ไม่ใช่
 
 ปุ่มใช้ Submission และ revision ที่เลือก รวม Original และ Correction เก่า ไม่บังคับกลับไปรุ่นล่าสุด เมื่อประวัติยังไม่พร้อม โหลดล้มเหลว หรือไม่มี revision ที่เลือก จะดาวน์โหลดไม่ได้ ระหว่างส่งออกทั้งสองปุ่มถูกปิดเพื่อกันคำขอซ้ำ ข้อผิดพลาดเดิมแสดงให้ลองใหม่ได้โดยไม่บันทึก Draft ไม่ส่งคำตอบ และไม่เปลี่ยนข้อมูลหรือสถานะ Submission ตัวเลือก Revision และคำสั่ง Correction ยังอยู่ตำแหน่งเดิม Viewer ไม่ได้รับคำสั่งแก้ไขหรือลบเพิ่ม หน้ารายละเอียด Submission อีกหน้ายังคงใช้แท็บและปุ่มส่งออกเดิมโดยไม่รับ actions เพิ่ม
 
-หน้า Results รายละเอียดของ Draft ปัจจุบันแสดงอ่านอย่างเดียวและไม่มีปุ่มดาวน์โหลด ทั้ง Admin และ Viewer ส่วน API export Draft แยกมีสิทธิ์ของเจ้าของและ Viewer ตาม route จึงต้องแยกความสามารถของ API ออกจากปุ่มที่มีในหน้านี้
+หน้า Results รายละเอียดของ Draft ยังเป็นแบบอ่านอย่างเดียว Admin ดาวน์โหลด Excel หรือ DOCX ของ Draft ที่บันทึกแล้วและกำลังดูผ่าน `GET /api/responses/:id/draft/:format` โดยส่ง `draftUpdatedAt` เดียวกับที่เปิดดู หาก Draft เปลี่ยนหรือกำลังบันทึก ให้หยุดแทนการดาวน์โหลดไฟล์คนละฉบับ คำขอที่อนุญาตบันทึก `export_response` ใน Audit Trail ไม่มี PDF หรือ JSON ของ Draft คนอื่นสำหรับ Admin จากการเปลี่ยนนี้ และไม่เปลี่ยนสิทธิ์ API เดิมของเจ้าของหรือ Viewer หน้า Results ของ Viewer ยังไม่ได้เพิ่มปุ่มดาวน์โหลด Draft
 
 หน้า `/admin/results` ไม่แสดงส่วนติดตามไฟล์แนบ ECM และไม่เรียก follow-up API ทั้งสำหรับ Admin และ Viewer จึงไม่สามารถค้นรหัสติดตาม หยุดรอบเดิม หรือเริ่มลบไฟล์ค้างจากหน้านี้ได้ `GET /api/admin/results/attachment-follow-up` ยังอ่านหลักฐานแยกจากรายการคำตอบปกติได้ตามสิทธิ์เดิม รวม cleanup ที่ไม่มี batch และกรณีที่ลบ Response แล้ว โดยไม่คืน answer JSON ที่ลบไปแล้ว
 

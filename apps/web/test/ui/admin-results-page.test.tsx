@@ -894,6 +894,59 @@ it.each(["admin", "viewer"] as const)(
   }
 );
 
+it.each([
+  { available: true, format: "xlsx", label: "Excel", role: "admin" },
+  { available: true, format: "docx", label: "DOCX", role: "admin" },
+  { available: true, format: "xlsx", label: "Excel", role: "viewer" },
+  { available: false, format: "xlsx", label: "Excel", role: "admin" },
+] as const)(
+  "$role can download only an available saved Draft ($format, available: $available)",
+  async ({ available, format, label, role }) => {
+    sessionRole = role;
+    const draft = result();
+    detailOverride = Promise.resolve(
+      Response.json({
+        result: {
+          ...draft,
+          correction: null,
+          data: {},
+          document: { available, state: "draft" },
+          documentKind: format,
+          fields: [],
+          revision: null,
+        },
+      })
+    );
+    const originalFetch = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/api/responses/${draft.id}/draft/${format}`) {
+        expect(init?.method ?? "GET").toBe("GET");
+        expect(url.searchParams.get("draftUpdatedAt")).toBe(draft.updatedAt);
+        return Response.json({ code: "stale_draft" }, { status: 409 });
+      }
+      if (!originalFetch) {
+        throw new Error("Missing result HTTP fixture");
+      }
+      return originalFetch(input, init);
+    });
+    await mount(`/admin/results/${draft.id}`);
+
+    const options = { name: `ดาวน์โหลด ${label}` };
+    expect(
+      screen.queryByRole("button", { name: "ดาวน์โหลด PDF" })
+    ).not.toBeInTheDocument();
+    if (!available || role !== "admin") {
+      expect(screen.queryByRole("button", options)).not.toBeInTheDocument();
+      return;
+    }
+    await userEvent.click(screen.getByRole("button", options));
+    expect(
+      await screen.findByText("ฉบับร่างมีการเปลี่ยนแปลง กรุณาเปิดรายละเอียดใหม่")
+    ).toBeVisible();
+  }
+);
+
 it("requires confirmation and retains the incomplete file outcome after Admin deletes Response data", async () => {
   deletionOutcome = {
     caseReference: "66666666-6666-4666-8666-666666666666",
