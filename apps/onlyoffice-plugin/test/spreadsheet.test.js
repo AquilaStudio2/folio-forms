@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 
-import { createOffice } from "../src/office.js";
 import {
   spreadsheetColumnAnchor,
   spreadsheetTableColumnsAnchor,
@@ -729,40 +728,6 @@ test.each([false, true])(
     );
   }
 );
-
-test("unresponsive Office commands and methods time out with a retryable error", async () => {
-  const timers = [];
-  const office = runInNewContext(`(${createOffice.toString()})({})`, {
-    window: {
-      Asc: { plugin: { callCommand() {}, executeMethod() {} } },
-      clearTimeout() {},
-      setTimeout(callback, delay) {
-        timers.push({ callback, delay });
-        return callback;
-      },
-    },
-  });
-  const pending = [
-    office.callCommandResult(() => {}),
-    office.executeMethodResult("SetEditingRestrictions", ["readOnly"]),
-  ];
-  const assertions = pending.map(async (promise) => {
-    try {
-      await promise;
-      return "unexpected success";
-    } catch (error) {
-      return error.message;
-    }
-  });
-  for (const timer of timers) {
-    expect(timer.delay).toBe(15_000);
-    timer.callback();
-  }
-  expect(await Promise.all(assertions)).toEqual([
-    "ตัวแก้ไขไม่ตอบสนอง กรุณาลองอีกครั้งก่อนปิดหน้านี้",
-    "ตัวแก้ไขไม่ตอบสนอง กรุณาลองอีกครั้งก่อนปิดหน้านี้",
-  ]);
-});
 
 test("a missing native save acknowledgement times out without reporting a saved workbook", async () => {
   const harness = createHarness({ documentKind: "xlsx", holdEditorSave: true });

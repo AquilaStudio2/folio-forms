@@ -11,66 +11,118 @@ import {
   parseCommandResult,
 } from "./values.js";
 
+const commandQueues = new WeakMap();
+const nativeTimeoutMessage = "ตัวแก้ไขไม่ตอบสนอง กรุณาลองอีกครั้งก่อนปิดหน้านี้";
+
+function scheduleNativeCommand(run) {
+  const { plugin } = window.Asc;
+  let queue = commandQueues.get(plugin);
+  if (!queue) {
+    queue = { tail: Promise.resolve(), stalled: false };
+    commandQueues.set(plugin, queue);
+  }
+  if (queue.stalled) {
+    return Promise.reject(new Error(nativeTimeoutMessage));
+  }
+  let active = false;
+  let expired = false;
+  let timeout;
+  const deadline = new Promise((_resolve, reject) => {
+    timeout = window.setTimeout(() => {
+      expired = true;
+      if (active) {
+        queue.stalled = true;
+      }
+      reject(new Error(nativeTimeoutMessage));
+    }, 15_000);
+  });
+  const result = queue.tail.then(async () => {
+    if (expired) {
+      return;
+    }
+    active = true;
+    try {
+      return await run(() => expired);
+    } finally {
+      active = false;
+      queue.stalled = false;
+    }
+  });
+  // A timeout cannot free the SDK's single callback slot before its reply.
+  queue.tail = result.catch(() => {});
+  return Promise.race([result, deadline]).finally(() =>
+    window.clearTimeout(timeout)
+  );
+}
+
+function dispatchNativeCommand(command, recalculate, scope) {
+  return new Promise((resolve) => {
+    const { Asc } = window;
+    const previous = Asc.scope;
+    try {
+      Asc.scope = scope;
+      Asc.plugin.callCommand(command, false, recalculate, resolve);
+    } finally {
+      Asc.scope = previous;
+    }
+  });
+}
+
+function dispatchNativeMethod(method, args) {
+  return new Promise((resolve) => {
+    window.Asc.plugin.executeMethod(method, args, resolve);
+  });
+}
+
 export function createOffice(options) {
   /**
    * Call an Office command and expose a Promise for the iframe-side flow.
    */
-  function callCommandResult(command, recalculate = false) {
-    return new Promise((resolve, reject) => {
-      const timeout = window.setTimeout(
-        () => reject(new Error("ตัวแก้ไขไม่ตอบสนอง กรุณาลองอีกครั้งก่อนปิดหน้านี้")),
-        15_000
-      );
-      try {
-        window.Asc.plugin.callCommand(command, false, recalculate, (result) => {
-          window.clearTimeout(timeout);
-          resolve(result);
-        });
-      } catch (error) {
-        window.clearTimeout(timeout);
-        reject(error);
-      }
-    });
+  function callCommandResult(
+    command,
+    recalculate = false,
+    scope = window.Asc.scope
+  ) {
+    const captured = { ...scope };
+    return scheduleNativeCommand(() =>
+      dispatchNativeCommand(command, recalculate, captured)
+    );
   }
   function executeMethodResult(method, args) {
-    return new Promise((resolve, reject) => {
-      const timeout = window.setTimeout(
-        () => reject(new Error("ตัวแก้ไขไม่ตอบสนอง กรุณาลองอีกครั้งก่อนปิดหน้านี้")),
-        15_000
-      );
-      try {
-        window.Asc.plugin.executeMethod(method, args, (result) => {
-          window.clearTimeout(timeout);
-          resolve(result);
-        });
-      } catch (error) {
-        window.clearTimeout(timeout);
-        reject(error);
-      }
-    });
+    return scheduleNativeCommand(() => dispatchNativeMethod(method, args));
   }
-  async function captureWorkbook() {
-    // Native SDK runs in the editor realm; plugin parent access fails on separate gateway origins.
-    const confirmed = await callCommandResult(() => {
-      const editor = Api.GetActiveSheet()?.worksheet?.workbook?.oApi;
-      const editing = editor?.asc_getCellEditMode?.();
-      return (
-        editing === false ||
-        (editing === true &&
-          editor.asc_closeCellEditor?.() === true &&
-          editor.asc_getCellEditMode() === false)
+  function captureWorkbook() {
+    // Confirm the cell edit and take the snapshot before queued picture edits.
+    const scope = { ...window.Asc.scope };
+    return scheduleNativeCommand(async (expired) => {
+      const confirmed = await dispatchNativeCommand(
+        () => {
+          const editor = Api.GetActiveSheet()?.worksheet?.workbook?.oApi;
+          const editing = editor?.asc_getCellEditMode?.();
+          return (
+            editing === false ||
+            (editing === true &&
+              editor.asc_closeCellEditor?.() === true &&
+              editor.asc_getCellEditMode() === false)
+          );
+        },
+        false,
+        scope
       );
+      if (expired()) {
+        throw new Error(nativeTimeoutMessage);
+      }
+      if (confirmed !== true) {
+        throw new Error("The active cell edit could not be confirmed");
+      }
+      const snapshotUrl = await dispatchNativeMethod("GetFileToDownload", [
+        "xlsx",
+      ]);
+      if (typeof snapshotUrl !== "string" || !snapshotUrl) {
+        throw new Error("ONLYOFFICE could not capture the workbook");
+      }
+      return snapshotUrl;
     });
-    if (confirmed !== true) {
-      throw new Error("The active cell edit could not be confirmed");
-    }
-    const snapshotUrl = await executeMethodResult("GetFileToDownload", [
-      "xlsx",
-    ]);
-    if (typeof snapshotUrl !== "string" || !snapshotUrl) {
-      throw new Error("ONLYOFFICE could not capture the workbook");
-    }
-    return snapshotUrl;
   }
   function restrictEditorToForms() {
     return executeMethodResult("SetEditingRestrictions", ["forms"]);
@@ -79,46 +131,30 @@ export function createOffice(options) {
     return executeMethodResult("SetEditingRestrictions", ["readOnly"]);
   }
 
+  function extractFormDataPromise() {
+    return callCommandResult(extractFormDataCommand, false, {
+      ...window.Asc.scope,
+      formBridgeTagAliases: options.tagAliases,
+    }).then(parseCommandResult);
+  }
+
   /**
    * Extract the current document data.
    *
    * This callback API remains available for existing plugin consumers while
-   * action handlers use extractFormDataPromise() below.
+   * action handlers use extractFormDataPromise().
    */
-  function extractFormData(callback) {
+  async function extractFormData(callback) {
     const done = typeof callback === "function" ? callback : () => {};
 
+    let data;
     try {
-      const scope = window.Asc.scope || (window.Asc.scope = {});
-      scope.formBridgeTagAliases = options.tagAliases;
-      window.Asc.plugin.callCommand(
-        extractFormDataCommand,
-        false,
-        false,
-        (result) => {
-          try {
-            done(null, parseCommandResult(result));
-          } catch (error) {
-            done(error);
-          }
-        }
-      );
+      data = await extractFormDataPromise();
     } catch (error) {
       done(error);
+      return;
     }
-  }
-
-  function extractFormDataPromise() {
-    return new Promise((resolve, reject) => {
-      extractFormData((error, data) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        resolve(data);
-      });
-    });
+    done(null, data);
   }
 
   function normalizeControlType(...values) {

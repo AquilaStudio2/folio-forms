@@ -15,6 +15,7 @@ import { validatePreservedSpreadsheetEditorSave } from "../documents/spreadsheet
 import { processSpreadsheet } from "../documents/spreadsheets/engine";
 import { compactSpreadsheetDraftOptions } from "../documents/spreadsheets/helper-storage";
 import type { SpreadsheetHyperlink } from "../documents/spreadsheets/hyperlinks";
+import { drawingParts } from "../documents/spreadsheets/picture-reader";
 import {
   resetSpreadsheetPicturePlaceholders,
   readSpreadsheetPictures,
@@ -45,6 +46,7 @@ import {
   readSpreadsheetWorkbook,
   resolveSpreadsheetContract,
 } from "../documents/spreadsheets/workbook";
+import { spreadsheetXmlChildren } from "../documents/spreadsheets/xml";
 import {
   spreadsheetContractForTemplate,
   spreadsheetDraftBindings,
@@ -159,6 +161,89 @@ const hasManagedValidation = (bindings: SpreadsheetBindings): boolean =>
     !bindings.table?.unbound &&
     bindings.table?.columns.some(usesManagedValidation)
   );
+
+const hasDrawingOnRow = (workbook: SpreadsheetWorkbook, row: number) =>
+  drawingParts(workbook).some(({ tree }) =>
+    tree.children.some((anchor) => {
+      if (typeof anchor === "string") {
+        return false;
+      }
+      const [from] = spreadsheetXmlChildren(anchor, "from");
+      const [to] = spreadsheetXmlChildren(anchor, "to");
+      const [first] = from ? spreadsheetXmlChildren(from, "row") : [];
+      const [last] = to ? spreadsheetXmlChildren(to, "row") : [];
+      const [offset] = to ? spreadsheetXmlChildren(to, "rowOff") : [];
+      if (!first) {
+        return false;
+      }
+      const firstRow = Number(first.children.join(""));
+      const lastRow = last ? Number(last.children.join("")) : firstRow;
+      // A two-cell anchor ending at the row's top edge does not touch it.
+      return (
+        firstRow <= row &&
+        (firstRow === row ||
+          lastRow > row ||
+          (lastRow === row && Number(offset?.children.join("") ?? 0) > 0))
+      );
+    })
+  );
+
+const validateSpreadsheetRowDelete = (
+  baseBytes: Uint8Array,
+  workbook: SpreadsheetWorkbook,
+  contract: SpreadsheetContract,
+  body: SpreadsheetRange,
+  row: number
+): void => {
+  const crossesRow = (range: SpreadsheetRange) =>
+    range.firstRow <= row && row <= range.lastRow;
+  const outsideTable = (range: SpreadsheetRange) =>
+    range.firstColumn < body.firstColumn || range.lastColumn > body.lastColumn;
+  const blocked = () =>
+    fail(
+      409,
+      "spreadsheet_row_delete_unsafe",
+      `ลบแถว ${row + 1} ไม่ได้ เนื่องจากจะกระทบข้อมูลหรือการจัดวางในแบบฟอร์ม ข้อมูลเดิมยังอยู่`
+    );
+  for (const cell of workbook.cells.values()) {
+    if (
+      cell.row === row &&
+      (cell.column < body.firstColumn || cell.column > body.lastColumn) &&
+      (cell.formula !== null || (cell.value !== null && cell.value !== ""))
+    ) {
+      blocked();
+    }
+  }
+  if (
+    contract.fields.some((field) => {
+      const range = contract.locations[field.anchor];
+      return range && crossesRow(range);
+    }) ||
+    workbook.merges.some(
+      (range) =>
+        crossesRow(range) &&
+        (outsideTable(range) || range.firstRow !== range.lastRow)
+    ) ||
+    workbook.localHyperlinks.some(
+      (range) => crossesRow(range) && outsideTable(range)
+    ) ||
+    workbook.hyperlinks.some(
+      ({ range }) => crossesRow(range) && outsideTable(range)
+    )
+  ) {
+    blocked();
+  }
+  if (hasDrawingOnRow(workbook, row)) {
+    // Builder removes managed upload previews before changing rows.
+    const stripped = stripSpreadsheetUploadPoc(baseBytes);
+    if (
+      stripped === baseBytes ||
+      hasDrawingOnRow(readSpreadsheetWorkbook(stripped), row)
+    ) {
+      blocked();
+    }
+  }
+};
 
 // oxlint-disable-next-line complexity -- Actions share the trusted-workbook processing boundary.
 export const prepareSpreadsheetOperation = async (
@@ -366,6 +451,22 @@ export const prepareSpreadsheetOperation = async (
       409,
       "spreadsheet_minimum_rows",
       "ต้องมีอย่างน้อย 1 แถว ไม่สามารถลบแถวสุดท้ายได้"
+    );
+  }
+  if (rowChange?.action === "delete" && tableBody) {
+    if (rowChange.index > tableBody.lastRow - tableBody.firstRow) {
+      fail(
+        409,
+        "attachment_row_mapping_unproven",
+        "ยืนยันตำแหน่งแถวหลังเปลี่ยนตารางไม่ได้ ข้อมูลและไฟล์เดิมยังอยู่"
+      );
+    }
+    validateSpreadsheetRowDelete(
+      baseBytes,
+      previous,
+      contract,
+      tableBody,
+      tableBody.firstRow + rowChange.index
     );
   }
   const lockedRecord = (response.prefillSnapshot?.lockedFields ?? {}) as Record<
@@ -662,11 +763,18 @@ export const prepareSpreadsheetOperation = async (
           }
           const before = `${spreadsheetColumnName(tableBody.firstColumn + column.offset)}${tableBody.firstRow + oldIndex + 1}`;
           const after = `${spreadsheetColumnName(nextBody.firstColumn + nextColumn.offset)}${nextBody.firstRow + newIndex + 1}`;
-          const expectedValue = expected.get(before) ?? null;
-          const actualValue = workbook.cells.get(after)?.value ?? null;
+          const expectedValue =
+            expected.get(before) ??
+            (column.source === "pdms-project-name"
+              ? (previous.cells.get(before)?.value ?? null)
+              : null);
+          const actual = workbook.cells.get(after);
+          const actualValue = actual?.value ?? null;
           if (
+            (column.source === "pdms-project-name" &&
+              (actual?.formula ?? null) !== null) ||
             (expectedValue === "" ? null : expectedValue) !==
-            (actualValue === "" ? null : actualValue)
+              (actualValue === "" ? null : actualValue)
           ) {
             fail(
               409,

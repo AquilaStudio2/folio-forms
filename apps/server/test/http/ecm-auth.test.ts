@@ -1,5 +1,5 @@
 // oxlint-disable unicorn/no-await-expression-member -- Keep sequential HTTP assertions adjacent to their requests, matching the existing HTTP suites.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 
 import { Prisma, prisma } from "@onlyoffice/db";
@@ -507,6 +507,79 @@ test("late category 401 cannot clear a newer generation and never resends the re
     "Bearer generation-2",
   ]);
 });
+
+const ecmWarnings = (calls: unknown[][]) =>
+  calls.map(([line, ...otherArguments]) => {
+    expect(otherArguments).toEqual([]);
+    if (typeof line !== "string" || !line.startsWith("[ecm] ")) {
+      throw new Error("Expected an ECM JSON warning");
+    }
+    return JSON.parse(line.slice("[ecm] ".length)) as unknown;
+  });
+
+test("Storage Templates diagnoses a rejected cached token and only renews on the next request", async () => {
+  let logins = 0;
+  let reads = 0;
+  const fixture = scenario((request) => {
+    if (new URL(request.url).pathname.endsWith("/login")) {
+      logins += 1;
+      return success(`fixture-cookie-${logins}`);
+    }
+    reads += 1;
+    return reads === 2
+      ? new Response("private upstream body", { status: 401 })
+      : categories();
+  });
+  const app = fixture.app();
+  const load = () =>
+    app.handle(
+      new Request("http://test.local/api/admin/storage-templates/categories", {
+        headers: { Authorization: `Bearer ${bearer}` },
+      })
+    );
+  expect((await load()).status).toBe(200);
+
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const rejected = await load();
+    expect(rejected.status).toBe(503);
+    expect(await rejected.json()).toMatchObject({ error: "ecm_unavailable" });
+    expect([logins, reads]).toEqual([1, 2]);
+    expect(ecmWarnings(warning.mock.calls)).toEqual([
+      { auth: "cached", generation: "1", reason: "category_http", status: 401 },
+    ]);
+    expect((await load()).status).toBe(200);
+    expect([logins, reads]).toEqual([2, 3]);
+  } finally {
+    warning.mockRestore();
+  }
+});
+
+test.each(["login_http", "category_schema"])(
+  "category 503 identifies %s without reporting provider data",
+  async (reason) => {
+    const fixture = scenario((request) => {
+      if (new URL(request.url).pathname.endsWith("/login")) {
+        return reason === "login_http"
+          ? new Response("private credentials rejected", { status: 401 })
+          : success();
+      }
+      return Response.json({ detail: "private upstream payload" });
+    });
+    const warning = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await requestCategories(fixture.app());
+      expect(response.status).toBe(503);
+      expect(ecmWarnings(warning.mock.calls)).toEqual([
+        reason === "login_http"
+          ? { reason: "login_http", retryable: false, status: 401 }
+          : { reason: "category_schema" },
+      ]);
+    } finally {
+      warning.mockRestore();
+    }
+  }
+);
 
 test("an abandoned expired job fails its waiter; a late owner cannot overwrite the next generation", async () => {
   let now = Date.now();

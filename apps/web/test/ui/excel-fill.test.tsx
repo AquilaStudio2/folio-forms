@@ -65,7 +65,7 @@ vi.mock("@/components/onlyoffice-editor", () => ({
     useImperativeHandle(captureWorkbookRef, () => bridge.captureWorkbook, []);
     useEffect(
       () => onCommandReadyChange(auth.commandReady),
-      [onCommandReadyChange]
+      [onCommandReadyChange, openingRevision]
     );
     return (
       <div
@@ -96,12 +96,18 @@ beforeEach(() => {
   });
 });
 const Fill = Route.options.component as ComponentType;
-const mount = (exportWorkbook?: (init?: RequestInit) => Promise<Response>) => {
+const mount = (
+  exportWorkbook?: (init?: RequestInit) => Promise<Response>,
+  startResponse?: () => Promise<Response>
+) => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
       if (input.includes("/editor-export/") && exportWorkbook) {
         return exportWorkbook(init);
+      }
+      if (input.endsWith("/start") && startResponse) {
+        return startResponse();
       }
       if (init?.method === "POST") {
         return Response.json({
@@ -402,4 +408,95 @@ it("starts a new catalog opening only after the existing submit-to-new-entry tra
   await waitFor(() =>
     expect(screen.getByTestId("editor")).toHaveAttribute("data-opening", "1")
   );
+});
+
+it("acknowledges a confirmed submission before opening the next entry and retries only start", async () => {
+  const initial = {
+    editorConfigUrl: "/editor-config",
+    fillMethod: "onlyoffice",
+    response: { id: "response" },
+  };
+  const opening = createDeferred<Response>();
+  const start = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(initial))
+    .mockReturnValueOnce(opening.promise)
+    .mockResolvedValueOnce(
+      Response.json({
+        ...initial,
+        editorConfigUrl: "/fresh-editor-config",
+        response: { id: "next-response" },
+      })
+    );
+  mount(undefined, start);
+
+  const submit = await screen.findByRole("button", { name: "ส่งคำตอบ" });
+  await userEvent.click(submit);
+  const completed = {
+    action: "submit",
+    bridgeId: "test-bridge",
+    operation: { result: { submissionId: "immutable-submission" } },
+    operationId: "submitted",
+    source: "form-bridge",
+    status: "completed",
+    type: "operation",
+  } as const;
+  let handling: Promise<void> | undefined;
+  act(() => {
+    handling = bridge.onMessage?.(completed);
+  });
+  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
+  expect(screen.getByTestId("editor")).not.toBeVisible();
+
+  await act(async () => {
+    opening.resolve(new Response(null, { status: 503 }));
+    await handling;
+  });
+  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("เปิดคำตอบใหม่");
+  expect(
+    screen.queryByRole("button", { name: "ส่งคำตอบ" })
+  ).not.toBeInTheDocument();
+
+  const callsBeforeRetry = vi.mocked(fetch).mock.calls.length;
+  await userEvent.click(screen.getByRole("button", { name: "ลองเปิดคำตอบใหม่" }));
+  expect(await screen.findByTestId("editor")).toHaveAttribute(
+    "data-opening",
+    "1"
+  );
+  expect(screen.getByRole("button", { name: "ส่งคำตอบ" })).toBeEnabled();
+  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.slice(callsBeforeRetry)).toEqual([
+    [
+      expect.stringMatching(/\/api\/forms\/excel\/start$/u),
+      expect.objectContaining({ method: "POST" }),
+    ],
+  ]);
+});
+
+it("keeps later workbook edits when the earlier submission is confirmed", async () => {
+  mount();
+  const editor = await screen.findByTestId("editor");
+  await act(async () => {
+    await bridge.onMessage?.({
+      action: "submit",
+      bridgeId: "test-bridge",
+      hasUnsavedDocumentChanges: true,
+      operation: { result: { submissionId: "immutable-submission" } },
+      operationId: "submitted",
+      source: "form-bridge",
+      status: "completed",
+      type: "operation",
+    });
+  });
+  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
+  expect(screen.getByText(/สถานะ: มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก/u)).toBeVisible();
+  expect(editor).toBeVisible();
+  expect(editor).toHaveAttribute("data-opening", "0");
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/start"))
+  ).toHaveLength(1);
 });

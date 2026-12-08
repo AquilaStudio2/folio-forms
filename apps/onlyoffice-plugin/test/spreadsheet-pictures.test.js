@@ -340,15 +340,12 @@ const guardedImage = () => {
   return { dimensions, events, image, locks, origin };
 };
 
-test("picture guard snaps origin after resize and is read-only on unchanged locked images", () => {
+test("first picture guard is read-only on unchanged locked images and still repairs a later resize", () => {
   const fixture = guardedImage();
   const sheet = { GetAllImages: () => [fixture.image] };
   const first = runReconcile(sheet);
-  expect(first).toMatchObject({ changed: true, ok: true });
-  expect(fixture.events).toEqual([
-    ["position", 2, pictureFrame.columnOffset, 3, pictureFrame.rowOffset],
-  ]);
-  fixture.events.length = 0;
+  expect(first).toMatchObject({ changed: false, ok: true });
+  expect(fixture.events).toEqual([]);
   const unchanged = runReconcile(sheet, { observed: first.observed });
   expect(unchanged).toMatchObject({ changed: false, ok: true });
   expect(fixture.events).toEqual([]);
@@ -469,7 +466,19 @@ test("picture guard fails safely for duplicate drawings or failed placeholder in
   ).toMatchObject({ ok: false });
 });
 
-test("response guard reconciles before freezing/saving, skips unchanged dirty notifications and stops on pagehide", async () => {
+const dispatchAction = (harness, action) =>
+  harness.dispatch({
+    data: {
+      action,
+      bridgeId: harness.bridgeId,
+      source: "folio-parent",
+      type: "run-action",
+    },
+    origin: harness.parentOrigin,
+    source: harness.parentWindow,
+  });
+
+test("response guard repairs before saving without clearing an active save on duplicate action", async () => {
   const harness = createHarness({
     capabilityResponses: ["save"],
     documentKind: "xlsx",
@@ -487,6 +496,9 @@ test("response guard reconciles before freezing/saving, skips unchanged dirty no
   acknowledgeBridge(harness);
   await flushPlugin();
   const calls = [];
+  const fixture = guardedImage();
+  const sheet = { GetAllImages: () => [fixture.image] };
+  let finishReconciliation;
   const { callCommand } = harness.window.Asc.plugin;
   harness.window.Asc.plugin.callCommand = (
     command,
@@ -498,16 +510,20 @@ test("response guard reconciles before freezing/saving, skips unchanged dirty no
       callCommand(command, _close, _calculate, done);
       return;
     }
-    expect(command.name).toBe("spreadsheetPictureReconcileCommand");
-    calls.push([
-      "guard",
-      harness.window.Asc.scope.folioSpreadsheetPictureReconcile.force,
-    ]);
-    done(JSON.stringify({ changed: false, observed: {}, ok: true }));
+    calls.push("guard");
+    const result = runReconcile(
+      sheet,
+      harness.window.Asc.scope.folioSpreadsheetPictureReconcile
+    );
+    if (calls.length === 1) {
+      done(result);
+    } else {
+      finishReconciliation = () => done(result);
+    }
   };
   const execute = harness.window.Asc.plugin.executeMethod;
   harness.window.Asc.plugin.executeMethod = (method, ...args) => {
-    calls.push(["method", method]);
+    calls.push(method);
     execute(method, ...args);
   };
   const dirtyBefore = harness.messages.filter(
@@ -517,18 +533,25 @@ test("response guard reconciles before freezing/saving, skips unchanged dirty no
   expect(
     harness.messages.filter(({ message }) => message.type === "dirty-state")
   ).toHaveLength(dirtyBefore);
-  expect(await harness.window.FormBridge.runAction("save-draft")).toMatchObject(
-    { ok: true }
-  );
-  expect(calls[0]).toEqual(["guard", false]);
-  const forceIndex = calls.findIndex(
-    ([kind, value]) => kind === "guard" && value === true
-  );
-  const freezeIndex = calls.findIndex(
-    ([kind, value]) => kind === "method" && value === "SetEditingRestrictions"
-  );
-  expect(forceIndex).toBeGreaterThan(0);
-  expect(freezeIndex).toBeGreaterThan(forceIndex);
+  fixture.origin.col += 1;
+  const saving = harness.window.FormBridge.runAction("save-draft");
+  await flushPlugin();
+  dispatchAction(harness, "submit");
+  await flushPlugin();
+  expect(
+    harness.messages.find(({ message }) => message.status === "failed")
+  ).toBeUndefined();
+  expect(harness.requests).toHaveLength(0);
+  expect(calls).toEqual(["guard", "guard"]);
+  finishReconciliation();
+  expect(await saving).toMatchObject({ ok: true });
+  expect(fixture.origin.col).toBe(2);
+  expect(calls[2]).toBe("SetEditingRestrictions");
+  expect(
+    harness.messages.some(
+      ({ message }) => message.type === "dirty-state" && message.dirty === true
+    )
+  ).toBe(true);
   expect(
     harness.window.Asc.scope.folioSpreadsheetPictureReconcile
   ).toBeUndefined();
@@ -582,48 +605,78 @@ test("authenticated parent save receives failure when picture reconciliation fai
   ).toBeUndefined();
 });
 
-test("upload blocks simultaneous saves and guard work, then releases controls for retry", async () => {
-  const harness = createHarness({
-    browserGlobals: pictureBrowserGlobals(1, 1),
-    documentKind: "xlsx",
-    spreadsheetBindings: {
-      fields: [{ ...field, type: "picture" }],
-      table: null,
-      version: 1,
-    },
-    spreadsheetPictureFrames: [pictureFrame],
-  });
-  acknowledgeBridge(harness);
-  await flushPlugin();
-  const upload = control(harness, "ภาพประกอบ (จำเป็น) · JPEG / PNG ไม่เกิน 10 MB");
-  let complete;
-  const commands = [];
-  harness.window.Asc.plugin.callCommand = (
-    command,
-    _close,
-    _calculate,
-    done
-  ) => {
-    commands.push(command.name);
-    complete = done;
-  };
-  upload.files = [{ size: 10, type: "image/png" }];
-  upload.value = "photo.png";
-  upload.dispatchEvent({ type: "change" });
-  await flushPlugin();
-  expect(upload.disabled).toBe(true);
-  expect(await harness.runPictureGuardTimer()).toBe(true);
-  expect(await harness.window.FormBridge.runAction("save-draft")).toMatchObject(
-    { ignored: true, ok: false }
-  );
-  expect(harness.requests).toHaveLength(0);
-  expect(commands).toEqual(["spreadsheetPictureCommand"]);
-  complete(false);
-  await flushPlugin();
-  expect(upload.disabled).toBe(false);
-  expect(upload.value).toBe("");
-  expect(harness.window.Asc.scope.folioSpreadsheetPicture).toBeUndefined();
-});
+test.each(["save-draft", "submit"])(
+  "authenticated parent %s can retry after picture upload blocks the action",
+  async (action) => {
+    const browserGlobals = pictureBrowserGlobals(1, 1);
+    const FixtureReader = browserGlobals.FileReader;
+    let finishRead;
+    browserGlobals.FileReader = class extends FixtureReader {
+      readAsDataURL(file) {
+        finishRead = () => super.readAsDataURL(file);
+      }
+    };
+    const harness = createHarness({
+      browserGlobals,
+      capabilityResponses: ["save"],
+      documentKind: "xlsx",
+      responses: [
+        { operationCapability: "poll", operationId: "saved" },
+        completedOperation(),
+      ],
+      spreadsheetBindings: {
+        fields: [{ ...field, type: "picture" }],
+        table: null,
+        version: 1,
+      },
+      spreadsheetPictureFrames: [pictureFrame],
+    });
+    acknowledgeBridge(harness);
+    await flushPlugin();
+    const upload = control(
+      harness,
+      "ภาพประกอบ (จำเป็น) · JPEG / PNG ไม่เกิน 10 MB"
+    );
+    const { callCommand } = harness.window.Asc.plugin;
+    harness.window.Asc.plugin.callCommand = (
+      command,
+      close,
+      calculate,
+      done
+    ) => {
+      if (command.name === "spreadsheetPictureCommand") {
+        done(true);
+      } else if (command.name === "spreadsheetPictureReconcileCommand") {
+        done({ changed: false, observed: {}, ok: true });
+      } else {
+        callCommand(command, close, calculate, done);
+      }
+    };
+    upload.files = [{ size: 10, type: "image/png" }];
+    upload.value = "photo.png";
+    upload.dispatchEvent({ type: "change" });
+    await flushPlugin();
+    expect(upload.disabled).toBe(true);
+    expect(await harness.runPictureGuardTimer()).toBe(true);
+    dispatchAction(harness, action);
+    await flushPlugin();
+    expect(
+      harness.messages.find(({ message }) => message.status === "failed")
+        ?.message
+    ).toMatchObject({ action, status: "failed" });
+    expect(harness.requests).toHaveLength(0);
+    finishRead();
+    await flushPlugin();
+    expect(upload.disabled).toBe(false);
+    expect(upload.value).toBe("");
+    dispatchAction(harness, action);
+    await flushPlugin();
+    expect(
+      harness.messages.find(({ message }) => message.status === "completed")
+        ?.message
+    ).toMatchObject({ action, operationId: "saved" });
+  }
+);
 
 test("upload refuses missing published frame geometry and resets the picker", async () => {
   const harness = createHarness({

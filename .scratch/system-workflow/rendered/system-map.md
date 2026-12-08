@@ -1,5 +1,11 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
+ทบทวนหน้า Results วันที่ 4 ธันวาคม 2026 จากฐาน `d367706`: เอาส่วนติดตามไฟล์แนบ ECM ออกจากรายการคำตอบของ Admin และ Viewer โดยคง API และคำเตือนการลบไฟล์เดิม ดู §§08–10
+
+ทบทวนการเพิ่มและลบแถว Excel วันที่ 3 ธันวาคม 2026 จากฐาน `d367706`: กฎตรวจชนิดของ Folio ต้องตามช่องที่เลื่อน ไม่ค้างที่พิกัดเดิม ดู §08 การเปลี่ยนแปลงไม่ซ่อม Draft หรือ Revision ที่บันทึกไปแล้วแบบย้อนหลัง
+
+ทบทวนจากฐาน `f5f0f9928c` วันที่ 2 ธันวาคม 2026: ทิ้งรายการตั้งค่า Excel ที่เลือกได้ในการกดครั้งเดียว และเพิ่ม log วินิจฉัยการโหลดหมวด DCM โดยคงผล HTTP และนโยบายไม่ส่งคำขอเดิมซ้ำ ดู §§05, 08
+
 ทบทวนการกู้รายการค้างของ Admin วันที่ 2 ธันวาคม 2026 บน `fix/admin-authoring-recovery` จากฐาน `22798a9` ดู §§05, 08 และ [สเปกและผลตรวจตามตั๋ว](../admin-authoring-recovery/spec.md) ขอบเขตไม่เปลี่ยน Published Template, Response หรือการอัปโหลดไฟล์ และยังไม่ยืนยันต้นเหตุที่หัวข้อเอกสารไม่ขึ้นตอนเปิดครั้งแรกในบางครั้ง
 
 ทบทวน merge วันที่ 20 พฤศจิกายน 2026 จาก `main` ฐาน `666c91e4cc` และ integration `b1d7806cd9`: รักษาการเลือกแก้หรือลบเฉพาะ Submission ร่วมกับ ECM/XLSX safety fences. ดู §§09, 10 และ 20. การตรวจ integration ใช้ PostgreSQL และ object storage แยก พร้อม ECM จำลอง ไม่ทดสอบ provider จริงหรือ Production.
@@ -118,6 +124,8 @@ Smoke ผ่าน Bun HTTP listener จริง: AI endpoints เดิมท�
 
 บนหน้ากรอก Excel ปุ่ม **ดาวน์โหลด Excel** และ **ดาวน์โหลด PDF** ให้สำเนาจากสมุดงานที่กำลังเปิด รวมค่าที่เพิ่งแก้ การกลับมาเปิดร่างใน Folio ใช้ค่าจากการบันทึก Draft ที่สำเร็จครั้งล่าสุด
 
+เมื่อดาวน์โหลด Excel/PDF และเปลี่ยนรูปในเวลาใกล้กัน ตัวแก้ไขทำคำสั่งทีละชุด จึงไม่ใช้การตอบกลับของคำสั่งหนึ่งกับอีกคำสั่ง สำเนาสะท้อนสถานะ ณ ตอนจับภาพสมุดงาน ไม่รวมรูปที่ยังประมวลผลไม่เสร็จในตอนนั้น การเปิด Draft ที่มีรูปและกรอบรูปอยู่ถูกตำแหน่งไม่ทำให้ขึ้นว่ามีการแก้ไข หากกด Save Draft หรือ Submit ขณะกำลังโหลดรูปและคำสั่งยังไม่เริ่ม ระบบแจ้งให้รอแล้วกดใหม่
+
 <p><a href="#section-15">อ่านโฟลวบันทึกและเปิดกลับ</a> · <a href="#section-16">สถานะ Form</a> · <a href="#section-17">สถานะคำตอบ</a> · <a href="#section-21">สถานะทั้งหมด</a> · <a href="#section-22">ตัวอย่างใช้งานข้ามวัน</a></p>
 
 ## 01 ภาพรวมตั้งแต่เข้าระบบจนอ่านผล
@@ -145,7 +153,7 @@ Admin กรอกแบบฟอร์มในฐานะเจ้าขอ�
 | `/admin/forms/:formId`, Admin | ออกแบบต้นแบบ ตั้งค่าฟิลด์ บันทึก เผยแพร่ คัดลอกลิงก์ | มีรายการตั้งค่า Excel ที่ค้าง และคำเตือนก่อนออกเมื่อยังมีงานไม่บันทึก หลังเผยแพร่เปลี่ยนชื่อและคำอธิบายได้ มีลิงก์ประวัติการส่งของทุกคน เปลี่ยนโครงสร้างด้วย Duplicate เป็น Form ใหม่ เก็บถาวรหรือเปิดกลับได้ |
 | `/admin/forms/:formId/submissions`, Admin | ดู Submission ทุกครั้งของฟอร์มนั้น | เปิดรายละเอียด แก้ด้วย Correction หรือลบเฉพาะ `submissionId` ที่เลือก ประวัตินี้แยกจากสถานะปัจจุบันของ Response |
 | `/admin/forms/:formId/submissions/:submissionId`, Admin | อ่านข้อมูลและประวัติ Correction ของ Submission ที่เลือก | สลับ revision และดาวน์โหลด DOCX หรือ XLSX ตามชนิดฟอร์ม รวม PDF |
-| `/admin/results`, Admin และ Viewer | ค้นหาสถานะปัจจุบันของ Response ทั้งระบบ | กรอง Form, ผู้ใช้, จังหวัด, เดือน, ปีงบประมาณ, สถานะ, Correction และช่วงเวลา แล้วเปิดรายละเอียด |
+| `/admin/results`, Admin และ Viewer | ค้นหาสถานะปัจจุบันของ Response ทั้งระบบ | กรอง Form, ผู้ใช้, จังหวัด, เดือน, ปีงบประมาณ, สถานะ, Correction และช่วงเวลา แล้วเปิดรายละเอียด ไม่มีส่วนติดตามไฟล์แนบ ECM |
 | `/admin/results/:responseId`, Admin และ Viewer | อ่านร่างที่บันทึก หรือ Submission ล่าสุดพร้อม Correction | มีแท็บ Document / Fields และปุ่มดาวน์โหลดชุดเดียวด้านขวาเฉพาะ submitted: Excel สำหรับ XLSX หรือ DOCX สำหรับ DOCX รวม PDF ตาม revision ที่เลือก Admin ไป Correction หรือลบ Response ได้ |
 | `/admin/results/:responseId/correction`, Admin | แก้ Submission ที่เลือกผ่าน editor แยก | กรอกเหตุผลแล้วบันทึก Correction ใหม่; กลับรายละเอียดเมื่อไม่มี pending File/removal ใหม่ หากมีให้คง editor และเตือนก่อน explicit discard ไม่บันทึกซ้ำด้วย workspace เดิม |
 | `/admin/users`, Admin | ค้นหาและจัดการบัญชี กับคำขอเชื่อมบัญชี PDMS | สร้างบัญชี เปลี่ยนอีเมล บทบาท เปิดปิดบัญชี reset รหัส ลบบัญชีหลังลบ Responses แล้ว และอนุมัติหรือปฏิเสธการเชื่อม |
@@ -221,7 +229,7 @@ XLSX ไม่รับนำเข้าต้นแบบ ใช้ native edi
 
 ใน XLSX การใช้ค่าจากแผงตั้งค่ายังอยู่เฉพาะ editor opening และไม่เปลี่ยน `DraftFieldRule` หรือ workbook ที่บันทึก. Save/Publish ส่งชุดกฎและ snapshot ที่ตรวจร่วมกันเข้า Operation ภายใต้ opening, actor/session, lease และ base revision. เมื่อยืนยัน bytes แล้ว Server commit กฎและ pointer/hash ของ workbook พร้อม revision ใน transaction เดียว. จนถึงจุดนั้น การเปิดใหม่และการอ่านฉบับบันทึกใช้คู่เดิม. ถ้าคำตอบของ Save หาย ให้ตรวจ checkpoint ของคำขอเดิม ไม่ส่งใหม่อัตโนมัติ. ตั้งใจยังไม่ผูกตำแหน่งกับตำแหน่งที่สูญหายเป็นคนละสถานะ.
 
-แผง Excel แสดงตาราง ช่องเดี่ยว และคอลัมน์ที่ยังไม่ได้ยืนยันตามช่วงเดิมหรือชื่อ/Tag ของช่อง ให้กลับไปยังรายการหรือยืนยันทิ้งทีละรายการได้ การทิ้งไม่ย้อนการเปลี่ยนใน workbook ที่ยืนยันไปแล้ว ตัวเลขลำดับคอลัมน์ตอนผูกตารางใหม่ยังอยู่เมื่อเปลี่ยนรายการ ต้องกลับไปช่วงเดิมก่อนใช้ และแก้เลขไม่ได้ขณะระบบผูกตำแหน่ง บันทึกแบบร่าง เผยแพร่ และการเปลี่ยน Tag ที่ต้องบันทึกต้นแบบต่อทันทีไม่ข้ามรายการอื่นที่ค้าง
+แผง Excel แสดงตาราง ช่องเดี่ยว และคอลัมน์ที่ยังไม่ได้ยืนยันตามช่วงเดิมหรือชื่อ/Tag ของช่อง ให้กลับไปยังรายการหรือกด **ทิ้งการตั้งค่ารายการนี้** เพื่อทิ้งเฉพาะรายการที่เลือกทันที การทิ้งไม่ย้อนการเปลี่ยนใน workbook ที่ยืนยันไปแล้ว ตัวเลขลำดับคอลัมน์ตอนผูกตารางใหม่ยังอยู่เมื่อเปลี่ยนรายการ ต้องกลับไปช่วงเดิมก่อนใช้ และแก้เลขไม่ได้ขณะระบบผูกตำแหน่ง บันทึกแบบร่าง เผยแพร่ และการเปลี่ยน Tag ที่ต้องบันทึกต้นแบบต่อทันทีไม่ข้ามรายการอื่นที่ค้าง
 
 เมื่อ Admin จะออกจากหน้า Form ทั้ง Excel และ Word ให้เลือกอยู่ต่อหรือยืนยันทิ้งการแก้ไขในหน้า งานที่กำลังบันทึกให้รอผลก่อนออก การออกไม่ยกเลิกคำขอเดิมและไม่ล้าง checkpoint เบราว์เซอร์อาจเตือนเมื่อรีเฟรชหรือปิดหน้าต่าง แต่ไม่ได้เก็บการแก้ไขที่ยังไม่บันทึกให้กู้หลังเปิดใหม่
 
@@ -341,6 +349,8 @@ Bearer ใน PostgreSQL เข้ารหัสและแยก key ออ�
 
 ไม่มี ECM login UI หรือ public token endpoint และไม่มี credentials/Bearer ใน browser, answers หรือ workbook การเรียก category/upload/delete ที่ถูกปฏิเสธไม่ถูกส่งซ้ำหลัง refresh โดยอัตโนมัติ ผลจาก isolated HTTP double และ native browser เป็นหลักฐานคนละประเภท ไม่รับรอง provider matrix จาก Folio file-size validation
 
+เมื่อโหลดหมวดไม่สำเร็จ backend บันทึก `[ecm]` แบบ JSON เพื่อแยกการตั้งค่า, สถานะ token/PostgreSQL, การ login, การเชื่อมต่อ และข้อมูลตอบกลับ DCM สำหรับ HTTP error ของหมวด ระบุ status, generation และว่าใช้ token จาก cache หรือเพิ่งได้จาก shared login เท่านั้น ไม่บันทึก URL, headers, credentials, token, response body หรือข้อความ exception และไม่เปลี่ยนการ retry หรือข้อความที่ผู้ใช้เห็น
+
 Scalar และ table-row slots ใช้ File จริงใน host เดิมจน explicit User Save Draft/Submit หรือ final Save Correction Server ตรวจ actual bytes ขนาด 2–10,000,000 bytes และนามสกุลท้ายชื่อ `.pdf`, `.docx`, `.xlsx`, `.png`, `.txt` แบบไม่แยกตัวพิมพ์ ไม่ใช้ MIME/Content-Length เป็นหลักฐานและไม่ตรวจเนื้อหา ไม่เขียน attachment binary ลง RustFS/JSON/XLSX ก่อน external write ตรวจ root scalar `docs_number` ตาม native Field rules; legacy เท่านั้นที่เพิ่ม `fiscal_year` prerequisite ตรวจชื่อไฟล์รวมและหยุดพร้อมระบุ Field/physical row หากผิด ไม่แก้ unsafe characters Mode `template` ใช้ชื่อฐานซ้ำตาม contract ด้านล่าง ไม่เลือก destination ใหม่เพื่อหลบ resource/unknown guard
 
 `POST /api/forms/:publicId/draft` และ `/submit` รับ multipart `payload` กับ `attachment:<bindingId>` สำหรับ scalar หรือ `attachment:<encodeURIComponent(JSON.stringify([bindingId,rowIndex]))>` สำหรับ table โดยมี trusted native `snapshotUrl` และ checkpoint ของรอบนั้น Encode เฉพาะ multipart boundary เพื่อไม่ให้ Content-Disposition เปลี่ยน JSON quotes; server decode/validate หนึ่งครั้ง Host store ยังคง JSON slot key เดิม Client rowIndex เป็นเพียง slot request; server ตรวจ binding/button/physical bounds จาก canonical workbook และตรวจ native edits ก่อนเริ่มส่ง Multipart limit คำนวณจากจำนวน slot จริงของ trusted table ปัจจุบัน Host สร้าง Blob part จาก original File พร้อมชื่อเดิมเพื่อผ่าน renderer disk-file grant โดยไม่เปลี่ยน File identity ใช้ shared ECM client ส่ง original bytes ทีละไฟล์, `template="0"`, root ปี/เลขของ snapshot, หมวด frozen ต่อช่อง/column และ filename UUID version เดิม ไม่มี table upload flow แยก
@@ -381,6 +391,10 @@ Initial Correction workspace clone ยังไม่มี attachment reference
 
 Existing append และ delete-selected ยังคงพฤติกรรมของ ordinary tables เดิม สำหรับ attachment-aware transition server ตรวจ native snapshot เทียบ canonical workbook, ใช้ command ที่รองรับกับ Builder แล้ว resolve contract/output ใหม่ ตรวจ actual body count/column offsets และทุก surviving input cell ตาม old/new physical mapping ก่อน commit Canonical table objects เปลี่ยนเฉพาะ current `row_index`; `EcmAttachmentVersion.rowIndex` เก็บ immutable original upload position และไม่ถูก rewrite การเลื่อนแถวไม่ upload ใหม่ Reference lookup ใช้ nested table column data และ paired receipt เดิม ไม่ index root ด้วย dotted Tag
 
+การตรวจหลังเลื่อนแถวต้องรักษาค่าโครงการ PDMS เดิมของแถวที่เหลือ แม้คอลัมน์นั้นไม่อยู่ในรายการช่องที่พิมพ์ได้และฟอร์มมีไฟล์แนบ ใช้ค่าโครงการใหม่เฉพาะเมื่อการเลือกได้รับการยืนยัน ไม่ใช้ค่าว่างแทนโครงการที่บันทึกไว้แล้ว
+
+เมื่อเพิ่มหรือลบแถว ระบบใช้ Named Range ก่อนและหลังคำสั่ง Builder เพื่อล้างกฎ Data Validation ของ Folio ที่พิกัดเดิม แล้วสร้างกฎตาม Named Range ปัจจุบัน ก่อนบันทึก workbook ดู [`engine.ts`](../../apps/server/src/documents/spreadsheets/engine.ts) และ [`validation.ts`](../../apps/server/src/documents/spreadsheets/validation.ts) ช่อง String ใต้ตารางจึงไม่รับกฎ Date เดิมที่พิกัดเดียวกัน ไม่ล้างกฎ Excel ที่ไม่ได้มาจาก Folio ทั้งชีต และไม่แก้ Draft หรือ Revision เก่าย้อนหลัง หาก Draft มีกฎที่ค้างจากหลายการเลื่อนก่อนแก้ ต้องตรวจพิกัดและซ่อมเป็นรายฉบับโดยรักษาคำตอบและประวัติเดิม
+
 ก่อน commit Draft/Submit/internal transition/Correction ที่เปลี่ยน attachment projections ระบบอ่านค่าของเซลล์และปลายทาง hyperlink จาก XLSX ผลลัพธ์ วัดกับ paired receipt และ physical row ที่เชื่อถือได้; ช่องที่เอาไฟล์ออกต้องว่างและไม่มีลิงก์. ถ้าตรวจไม่ผ่าน canonical เดิมยังอ่านได้ และคำขอ provider ที่ส่งไปแล้วต้องติดตามด้วย Operation เดิม ไม่ส่งซ้ำ.
 
 `EcmAttachmentReference.rowIndex` เก็บ **ตำแหน่ง physical row ปัจจุบันของ snapshot นั้น** แยกจาก original attempt position; ไม่ใช่ stable row ID และไม่เพิ่ม Tag/filename suffix หรือ answer JSON Field ใหม่ New upload เลือก own-operation attempt ที่ row ตรงกัน Saved slot เลือกเฉพาะ current canonical refs ที่ row ตรงกัน แล้ว remap ผ่าน trusted workbook `attachmentTransition` ใน Draft/workspace commit เท่านั้น Submit/final Correction คงตำแหน่งเดิมใน final snapshot ที่ใช้ document key ใหม่ คง shared destination/identity/reference/delete fences เดิม ชื่อ template ซ้ำได้โดยไม่กลายเป็น row identity
@@ -390,6 +404,8 @@ Existing append และ delete-selected ยังคงพฤติกรร�
 Completed Operation ส่ง `attachmentTransition` ที่มี from/to canonical document keys, table binding, old/new row counts และ row mapping Host ตรวจ proof ก่อน remount แล้วย้าย keys ของ pending Files/removals/validation errors โดยคง File object เดิม รวมกรณี append และการลบแถวอื่น การลบแถวที่มี pending slot ถูกหยุดก่อนเริ่มคำสั่ง Scope/document/contract ที่เปลี่ยนโดยไม่มี proof หยุดและรักษา selections ไม่ล้าง pending หรือเสนอ force reload Internal transitions ไม่เริ่ม ECM writes แม้ retire saved reference; cleanup-only record รอติดตามโดย authorized operator ไม่อาศัย upload batch เป็นเงื่อนไขว่ามีงานค้าง
 
 Minimum-one-row ใช้กับทุก XLSX repeating table ทั้ง ordinary/no-attachment, old PoC และ durable legacy/template ไม่ใช่แค่ branch ที่มีไฟล์แนบ Server อ่าน body ของ trusted saved document ก่อนเรียก worker; builder มี guard ก่อน clear/write และ full transition ตรวจจำนวนแถวทั้งมี/ไม่มี attachment เมื่อเหลือหนึ่งแถว delete-selected disabled พร้อมเหตุผล การเรียกข้าม UI/stale/race ต้องไม่ล้าง values, formulas/validation, buttons, JSON/references, pending state หรือ revision ไม่มี clear-last-row/confirmation ใหม่ และไม่เพิ่ม row controls ใน Correction
+
+ลบแถวที่เลือกได้เมื่อไม่ทำให้เนื้อหานอกตารางในแถวเดียวกันหาย ระบบปฏิเสธก่อนเปลี่ยนเอกสารหากการลบจะกระทบข้อมูลต้นแบบข้างตาราง Draft เดิมยังเปิดได้ เนื้อหาด้านล่างคนละแถวเลื่อนขึ้นตามปกติเมื่อการลบผ่าน
 
 Configured attachment cell values/hyperlinks เป็น protected projection ไม่ใช่ช่องพิมพ์หรือหลักฐาน ownership ส่วน managed OLE ที่ผ่าน native identity/anchor checks ยังเปิดเลือกไฟล์ได้โดยไม่ปลด worksheet และคง noMove/noResize Native sheet มี explicit sort/autofilter และ structural barriers; ก่อน prepare/upload ตรวจ protection/style/binding/merge/sort evidence ที่เกี่ยวข้อง ไม่ยืนยัน file identity จาก row count เท่ากัน Ordinary inputs และ old Published PoC text/URL semantics คงเดิม Hidden/zero-geometry และ keyboard/gesture combinations ต้องมี actual native proof ของตน ไม่ถือ disabled ribbon เป็น proof ของทุก shortcut
 
@@ -465,17 +481,15 @@ ADR 0003 ยังรักษาคำตอบ project-name ไม่ใช่
 
 หน้า Results รายละเอียดของ Draft ปัจจุบันแสดงอ่านอย่างเดียวและไม่มีปุ่มดาวน์โหลด ทั้ง Admin และ Viewer ส่วน API export Draft แยกมีสิทธิ์ของเจ้าของและ Viewer ตาม route จึงต้องแยกความสามารถของ API ออกจากปุ่มที่มีในหน้านี้
 
-ส่วนติดตาม ECM อยู่ในหน้า Results เดิมและขยายได้เป็นราย original operation ทั้ง Admin และ Viewer อ่านได้ แต่ Viewer ไม่มี cancel/settle mutations รายการนี้กรองด้วย Form และค้น exact deletion case reference หรือ Operation ได้ โดยบอกชัดว่าไม่ใช่ normal result row หลัง Response deletion ยังใช้ batch/version/cleanup ที่ไม่มี cascade และ retained form scope ได้ พร้อม case reference เดียวกับผลลบ โดยไม่คืน deleted answer JSON และไม่สร้างลิงก์เปิด Response ที่ลบแล้ว รวม cleanup records ที่ไม่มี batch จาก internal transition ด้วย ไม่มี dashboard ใหม่หรือ Audit-only substitute
-
-Operator cancel/first-delete confirmation ใช้ `<dialog>.showModal()` แบบเดียวกับ Correction exit guard แทน section ที่ประกาศ `aria-modal` อย่างเดียว Native modality กัน background interaction; เริ่มที่ปุ่มยกเลิก Escape ยกเลิกโดยไม่ส่ง mutation และปิดแล้วคืน focus ให้ตัวเปิด ระหว่างส่งคำขอไม่ปิดเพื่อแสร้งว่า external request ถูก cancel ไม่มี custom focus trap หรือ dependency ใหม่ Actual Chromium ตรวจ `:modal`, initial Cancel focus, Tab/Shift+Tab, Escape และ reopen/Cancel พร้อมคืน focus ให้ปุ่มเดิมและไม่มี API writes พบหนึ่ง Tab sample เป็น BODY ไม่ใช่ background control และไม่ได้วัด `document.hasFocus` จึงไม่อ้างว่า focus อยู่ภายในทุก Tab sample
+หน้า `/admin/results` ไม่แสดงส่วนติดตามไฟล์แนบ ECM และไม่เรียก follow-up API ทั้งสำหรับ Admin และ Viewer จึงไม่สามารถค้นรหัสติดตาม หยุดรอบเดิม หรือเริ่มลบไฟล์ค้างจากหน้านี้ได้ `GET /api/admin/results/attachment-follow-up` ยังอ่านหลักฐานแยกจากรายการคำตอบปกติได้ตามสิทธิ์เดิม รวม cleanup ที่ไม่มี batch และกรณีที่ลบ Response แล้ว โดยไม่คืน answer JSON ที่ลบไปแล้ว
 
 `POST /api/admin/results/attachment-follow-up/:operationId/cancel` ตรวจ current enabled Admin กับ batch generation แล้ว fence sender/commit และยุติ original Operation การทำเช่นนี้ไม่ยืนยันคำขอที่ ECM รับไปแล้ว การดำเนินการ `/settle` รับเฉพาะ trusted version identity/generation ตรวจสิทธิ์อีกครั้งหลัง auth ก่อน dispatch ตรวจ sender fence, validated original receipt/request settlement, exact Folio account, cleanup ที่ยังไม่เคย dispatch และ global references ภายใต้ version-row fence เดียวกับการ acquire reference จึงเริ่ม DELETE ครั้งแรกได้จริงพร้อม actor/evidence/audit และเก็บ verified-delete confirmation โดยไม่ adopt ไฟล์กลับเป็นคำตอบ
 
 Unknown upload ที่ไม่มี usable receipt และ DELETE ที่เคย dispatch แต่ผลไม่ชัด ไม่มี API ปลดด้วย free text/checkbox/empty search/รอเวลา `/settle` ไม่ resend งานที่ attempted แล้ว ผลลบ confirmed ของ canceled batch ปลด hold เฉพาะเมื่อทุก version เป็น canceled/deleted ส่วน committed old-file cleanup ยังเป็น warning ที่ใช้คำตอบใหม่ต่อได้ ปัจจุบันไม่มี trusted provider proof chain ที่ตกหล่นจาก implementation: original late receipt, sender fence และ verified first DELETE คือหลักฐานที่ใช้ได้จริง ส่วนการยืนยัน request settlement/cleanup ของ receiptless unknown หรือ uncertain dispatched DELETE ต้องมี authorized PM/ECM contract และหลักฐานตรวจได้ก่อนเปิดใช้ หากไม่มีต้องคง blocked ตาม spec 255/377 ไม่เพิ่ม lookup/webhook/attestation/checkbox สมมติ และไม่เปลี่ยน approved business decisions
 
-รายละเอียดติดตามแสดงวันที่และเวลาของการเริ่มรอบ เริ่มส่ง รับ receipt สิ้นสุดคำขอ เริ่ม DELETE และยืนยันผล ด้วยรูปแบบวันเวลาเดิมของระบบ ไม่ลดเหลือเพียงวันที่จนประสาน PM ไม่ได้ เมื่อ Dashboard ทิ้งร่างแล้วได้รับ `attachment_outcome_unresolved` กล่องยืนยันคงคำแนะนำให้ติดต่อผู้ดูแลและไม่ส่งไฟล์ซ้ำ แทนข้อความให้ลองใหม่ทั่วไป ข้อมูลคำตอบยังอยู่และไม่มี automatic DELETE retry
+เมื่อ Dashboard ทิ้งร่างแล้วได้รับ `attachment_outcome_unresolved` กล่องยืนยันคงคำแนะนำให้ติดต่อผู้ดูแลและไม่ส่งไฟล์ซ้ำ แทนข้อความให้ลองใหม่ทั่วไป ข้อมูลคำตอบยังอยู่และไม่มี automatic DELETE retry
 
-อ้างอิง [trusted follow-up query/actions](../../apps/server/src/ecm/follow-up.ts), [sender/request/reference fences](../../apps/server/src/ecm/attachments.ts), [Results inline tracking](../../apps/web/src/routes/admin/results/index.tsx), [durable User status](../../apps/server/src/routes/responses.ts) และ [HTTP recovery regressions](../../apps/server/test/http/ecm-scalar-save-submit.test.ts)
+อ้างอิง [trusted follow-up query/actions](../../apps/server/src/ecm/follow-up.ts), [sender/request/reference fences](../../apps/server/src/ecm/attachments.ts), [รายการคำตอบ](../../apps/web/src/routes/admin/results/index.tsx), [durable User status](../../apps/server/src/routes/responses.ts) และ [HTTP recovery regressions](../../apps/server/test/http/ecm-scalar-save-submit.test.ts)
 
 อ้างอิง [Results API](../../apps/server/src/routes/results.ts#L271), [current result state](../../apps/server/src/responses/query.ts#L269), [Results actions และ revision](../../apps/web/src/routes/admin/results/$responseId/index.tsx#L491), [layout แท็บและ actions](../../apps/web/src/components/submission-result-viewer.tsx#L199), [handler ส่งออกเดิม](../../apps/web/src/routes/admin/results/$responseId/index.tsx#L266), [Correction workspace](../../apps/server/src/responses/editor.ts#L57), [Correction commit](../../apps/server/src/operations/response-completion.ts#L421) และ [Submission API](../../apps/server/src/routes/submissions.ts#L34)
 
@@ -497,7 +511,7 @@ Dashboard ไม่แสดงปุ่มทิ้ง Draft สำหรับ
 
 หลัง rows gone จึงเริ่ม initial DELETE ที่ได้รับอนุญาตผ่าน helper เดิม: paired Folio receipt, settled request, account และ generation ต้องตรง ไม่ถือ URL text/client token เป็น authority Tombstone กับ cleanup intents เก็บผลแยก `deleted`/`discarded` และ `attachmentCleanup` (`complete` หรือ `pending`, case reference, warning) การลบ ECM failed/unknown ไม่คืน Response เป็นรายการปกติ ไม่ rollback และไม่ resend จาก repeated DELETE/Save/timer; pending ที่พิสูจน์ว่ายังไม่ dispatch ทำต่อได้เฉพาะ authorized Admin action ตามหลักฐานเดิม
 
-Dashboard และ Admin detail แสดงผลข้อมูลถูกลบกับไฟล์ค้างแยกกัน Fill คง warning ระหว่างออก และปลายทาง AppShell อ่าน `GET /api/responses/deletion-status` ใหม่ตาม owner ที่ login อยู่ จึงยังเห็น URL-risk/case reference หลัง navigation/reload แม้ไม่มี normal Response row ผู้ใช้อื่นไม่เห็น warnings ของ owner; Admin/Viewer ใช้ existing Results tracking เพื่อติดตาม case โดยไม่เพิ่มสิทธิ์ mutation ให้ Viewer Archive ยังไม่ลบไฟล์/history และ Published Form DELETE ยังไม่อนุญาต
+Dashboard และ Admin detail แสดงผลข้อมูลถูกลบกับไฟล์ค้างแยกกัน Fill คง warning ระหว่างออก และปลายทาง AppShell อ่าน `GET /api/responses/deletion-status` ใหม่ตาม owner ที่ login อยู่ จึงยังเห็น URL-risk/case reference หลัง navigation/reload แม้ไม่มี normal Response row ผู้ใช้อื่นไม่เห็น warnings ของ owner หน้า Results ไม่แสดงรายการติดตามเคส แต่สิทธิ์และหลักฐานใน follow-up API คงเดิม Archive ยังไม่ลบไฟล์/history และ Published Form DELETE ยังไม่อนุญาต
 
 AuditEvent เก็บ action, actor, target, outcome, เวลา และ safe metadata การอ่านและ export บางชนิดก็บันทึก audit ด้วย RustFS tombstone/intents ยังรองรับ recovery เดิม แต่ ECM evidence ใช้ one-initial-attempt/generation/sender/request-settlement fences เดิม ไม่ใช้ automatic retry แบบเดียวกับ RustFS
 
@@ -753,6 +767,8 @@ XLSX Correction เปิดปุ่ม PoC ที่ตรวจ binding/mappi
 
 ![diagram](./system-map-22.svg)
 
+เมื่อ Submit สำเร็จ หน้า Fill แจ้งผลการส่งทันที แม้เปิดคำตอบรอบใหม่ไม่สำเร็จ ผู้กรอกกดลองเปิดคำตอบใหม่ได้โดยไม่ส่งรอบเดิมซ้ำ
+
 | คำถามระหว่างใช้งาน | คำตอบตาม flow ปัจจุบัน |
 | --- | --- |
 | วันนี้ออกแบบฟอร์มยังไม่เสร็จ พรุ่งนี้มาทำต่อได้ไหม | ได้ Save Template แล้วรอ completed กลับไปเปิด Form เดิมที่ยัง draft |
@@ -824,7 +840,7 @@ XLSX Correction เปิดปุ่ม PoC ที่ตรวจ binding/mappi
 | Response actions | `routes/response-actions.ts`: save Draft และ Submit ทั้ง native กับ ONLYOFFICE; scalar/table attachment multipart ใช้ trusted native snapshot, physical-slot validation และ original attachment checkpoint เดียว |
 | Response read/delete | `routes/responses.ts`: my responses, current correction history, saved Draft export/read-only inspection, authorized durable attachment-status, owner discard และ Admin erase |
 | Excel Fill Download | `POST /api/responses/:id/editor-export/:format`: เจ้าของ Response ใช้ editor lease ปัจจุบันดาวน์โหลดสำเนา XLSX หรือแปลงเป็น PDF |
-| Results/correction | `routes/results.ts`: list/detail/viewer, final Correction multipart/native snapshot ผ่าน shared durable attachment lifecycle และ workspace-only save ที่ไม่ upload; inline attachment-follow-up reads/authorized cancel/first-delete settlement |
+| Results/correction | `routes/results.ts`: list/detail/viewer, final Correction multipart/native snapshot ผ่าน shared durable attachment lifecycle และ workspace-only save ที่ไม่ upload; attachment-follow-up API คงสิทธิ์อ่าน หยุดรอบ และยืนยันผลลบครั้งแรก แต่หน้า Results ไม่เรียก API นี้ |
 | Submission | `routes/submissions.ts`: data/fields, correction history, JSON, DOCX หรือ XLSX และ PDF ตาม revision |
 | Derived response XLSX/PDF | `responses/spreadsheet-document.ts`: selective declared attachment-control projection; `routes/responses.ts`, `routes/submissions.ts`, signed read-only `routes/onlyoffice.ts` ใช้ selected canonical/live-capture bytes ตาม surface; ไม่แก้ต้นฉบับหรือ Template Draft |
 | Operation/lease | `routes/operations.ts`, `routes/editor-leases.ts`: poll, renew และ release |

@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `485a034e345a84c730165fef1c2fd38596c3839a`
+Commit: `3eae88e9cfafc9e564b55ad815d2daafe534ad5e`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -21,14 +21,14 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | `/admin/` | `apps/web/src/routes/admin/index.tsx:5` |
 | `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:304` |
 | `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:607` |
-| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:849` |
+| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:500` |
 | `/admin/results` | `apps/web/src/routes/admin/results.tsx:5` |
 | `/admin/storage-templates` | `apps/web/src/routes/admin/storage-templates.tsx:478` |
 | `/admin/users` | `apps/web/src/routes/admin/users.tsx:749` |
 | `/admin` | `apps/web/src/routes/admin.tsx:35` |
 | `/change-password` | `apps/web/src/routes/change-password.tsx:229` |
 | `/dashboard` | `apps/web/src/routes/dashboard.tsx:427` |
-| `/forms/$publicId/fill` | `apps/web/src/routes/forms/$publicId/fill.tsx:1414` |
+| `/forms/$publicId/fill` | `apps/web/src/routes/forms/$publicId/fill.tsx:1467` |
 | `/forms/$publicId/submissions` | `apps/web/src/routes/forms/$publicId/submissions.tsx:243` |
 | `/handoff` | `apps/web/src/routes/handoff.tsx:59` |
 | `/` | `apps/web/src/routes/index.tsx:26` |

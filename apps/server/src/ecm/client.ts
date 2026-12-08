@@ -8,6 +8,7 @@ import {
 import { Prisma, prisma } from "@onlyoffice/db";
 import { z } from "zod";
 
+import { databaseErrorCode } from "../db-errors";
 import { fail, HttpError } from "../http/errors";
 
 export interface EcmConfiguration {
@@ -34,6 +35,54 @@ const skewMs = 30_000;
 const renewAheadMs = 12 * 60 * 60 * 1000;
 const authBudgetMs = 30_000;
 const persistenceAllowanceMs = 5000;
+type TransportFailure = "timeout" | "connection_refused" | "other";
+const warnEcm = (
+  reason:
+    | "configuration_missing"
+    | "configuration_invalid"
+    | "auth_cache_decrypt"
+    | "auth_state_unavailable"
+    | "auth_store"
+    | "login_http"
+    | "login_transport"
+    | "login_body"
+    | "login_schema"
+    | "login_expiry"
+    | "category_http"
+    | "category_transport"
+    | "category_body"
+    | "category_schema"
+    | "category_duplicate_id",
+  details?: {
+    status?: number;
+    retryable?: boolean;
+    auth?: Bearer["source"];
+    generation?: string;
+    transport?: TransportFailure;
+    prismaCode?: string;
+  }
+): void => {
+  console.warn(`[ecm] ${JSON.stringify({ reason, ...details })}`);
+};
+const transportFailure = (error: unknown): TransportFailure => {
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return "timeout";
+  }
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ECONNREFUSED"
+  ) {
+    return "connection_refused";
+  }
+  return "other";
+};
+const warnAuthStore = (error: unknown): void => {
+  const code = databaseErrorCode(error);
+  warnEcm("auth_store", {
+    prismaCode: code && /^P\d{4}$/u.test(code) ? code : undefined,
+  });
+};
 const unavailable = (): never =>
   fail(
     503,
@@ -97,6 +146,7 @@ interface AuthState {
 interface Bearer {
   token: string;
   generation: bigint;
+  source: "cached" | "shared_login";
 }
 
 type LoginAttempt =
@@ -213,6 +263,9 @@ export class EcmClient {
   private configured() {
     const parsed = configurationSchema.safeParse(this.configuration);
     if (!parsed.success) {
+      warnEcm(
+        this.configuration ? "configuration_invalid" : "configuration_missing"
+      );
       return unavailable();
     }
     const configuration = parsed.data;
@@ -228,6 +281,7 @@ export class EcmClient {
           ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
         ))
     ) {
+      warnEcm("configuration_invalid");
       return unavailable();
     }
     const key = Buffer.from(configuration.encryptionKey, "base64");
@@ -235,6 +289,7 @@ export class EcmClient {
       key.length !== 32 ||
       key.toString("base64") !== configuration.encryptionKey
     ) {
+      warnEcm("configuration_invalid");
       return unavailable();
     }
     const base = url.pathname.replace(/\/+$/u, "");
@@ -287,6 +342,7 @@ export class EcmClient {
         cipher.final(),
       ]).toString("utf-8");
     } catch {
+      warnEcm("auth_cache_decrypt");
       return unavailable();
     }
   }
@@ -297,6 +353,7 @@ export class EcmClient {
       Prisma.sql`SELECT * FROM "ecm_auth_states" WHERE "account_key" = ${accountKey}`
     );
     if (!state) {
+      warnEcm("auth_state_unavailable");
       return unavailable();
     }
     return state;
@@ -333,6 +390,10 @@ export class EcmClient {
         await response.body?.cancel().catch(() => {
           // Body cancellation cannot turn a verified permanent HTTP rejection into a transport retry.
         });
+        warnEcm("login_http", {
+          retryable: transient,
+          status: response.status,
+        });
         return transient
           ? { kind: "retry", retryAfter }
           : { kind: "permanent" };
@@ -341,12 +402,14 @@ export class EcmClient {
       try {
         payload = await jsonBody(response);
       } catch (error) {
+        warnEcm("login_body");
         return error instanceof DOMException
           ? { kind: "retry", retryAfter: 0 }
           : { kind: "permanent" };
       }
       const parsed = loginResponse.safeParse(payload);
       if (!parsed.success) {
+        warnEcm("login_schema");
         return { kind: "permanent" };
       }
       const expiry = new Date(parsed.data.data.expire);
@@ -354,10 +417,12 @@ export class EcmClient {
         !Number.isFinite(expiry.getTime()) ||
         expiry.getTime() <= this.runtime.now() + requestBudgetMs + skewMs
       ) {
+        warnEcm("login_expiry");
         return { kind: "permanent" };
       }
       return { expiry, kind: "ready", token: parsed.data.data.token };
     } catch (error) {
+      warnEcm("login_transport", { transport: transportFailure(error) });
       return error instanceof TypeError || error instanceof DOMException
         ? { kind: "retry", retryAfter: 0 }
         : { kind: "permanent" };
@@ -448,6 +513,7 @@ export class EcmClient {
       await prisma.$executeRaw(
         Prisma.sql`UPDATE "ecm_auth_states" SET "status" = 'error', "owner" = NULL, "encrypted_token" = NULL, "expires_at" = NULL WHERE "account_key" = ${accountKey} AND "generation" = ${state.generation} AND "status" = 'loading' AND "lease_until" <= ${new Date(this.runtime.now())}`
       );
+      warnEcm("auth_state_unavailable");
       return unavailable();
     }
     const sufficient = (
@@ -464,6 +530,7 @@ export class EcmClient {
     if (sufficient(state, Math.max(renewAheadMs, requestBudgetMs + skewMs))) {
       return {
         generation: state.generation,
+        source: "cached",
         token: this.open(state.encrypted_token),
       };
     }
@@ -484,12 +551,20 @@ export class EcmClient {
       // oxlint-disable-next-line no-await-in-loop -- Each read observes the shared job generation before waiting again.
       state = await this.state();
       if (state.generation !== generation) {
+        warnEcm("auth_state_unavailable");
         return unavailable();
       }
       if (sufficient(state)) {
-        return { generation, token: this.open(state.encrypted_token) };
+        return {
+          generation,
+          source: "shared_login",
+          token: this.open(state.encrypted_token),
+        };
       }
       if (state.status !== "loading" || this.runtime.now() >= deadline) {
+        if (state.status !== "error") {
+          warnEcm("auth_state_unavailable");
+        }
         return unavailable();
       }
       // oxlint-disable-next-line no-await-in-loop -- Waiters observe one bounded shared job without starting their own retry budget.
@@ -507,7 +582,15 @@ export class EcmClient {
       return unavailable();
     }
     const configuration = this.configured();
-    const bearer = await this.bearer(budgetMs);
+    let bearer: Bearer;
+    try {
+      bearer = await this.bearer(budgetMs);
+    } catch (error) {
+      if (!(error instanceof HttpError)) {
+        warnAuthStore(error);
+      }
+      throw error;
+    }
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${bearer.token}`);
     await beforeSend?.();
@@ -526,10 +609,22 @@ export class EcmClient {
             : this.runtime.timeoutSignal(budgetMs),
         }
       );
+      if (path === "document/category" && !response.ok) {
+        warnEcm("category_http", {
+          auth: bearer.source,
+          generation: bearer.generation.toString(),
+          status: response.status,
+        });
+      }
       if (response.status === 401) {
-        await prisma.$executeRaw(
-          Prisma.sql`UPDATE "ecm_auth_states" SET "status" = 'idle', "encrypted_token" = NULL, "expires_at" = NULL WHERE "account_key" = ${configuration.accountKey} AND "generation" = ${bearer.generation} AND "status" = 'ready'`
-        );
+        try {
+          await prisma.$executeRaw(
+            Prisma.sql`UPDATE "ecm_auth_states" SET "status" = 'idle', "encrypted_token" = NULL, "expires_at" = NULL WHERE "account_key" = ${configuration.accountKey} AND "generation" = ${bearer.generation} AND "status" = 'ready'`
+          );
+        } catch (error) {
+          warnAuthStore(error);
+          return unavailable();
+        }
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {
@@ -541,6 +636,9 @@ export class EcmClient {
     } catch (error) {
       if (error instanceof HttpError) {
         throw error;
+      }
+      if (path === "document/category") {
+        warnEcm("category_transport", { transport: transportFailure(error) });
       }
       return unavailable();
     }
@@ -675,6 +773,13 @@ export class EcmClient {
   async categoryEntries(): Promise<{ id: number; type: string }[]> {
     try {
       const response = await this.request("document/category");
+      let payload: unknown;
+      try {
+        payload = await jsonBody(response);
+      } catch {
+        warnEcm("category_body");
+        return unavailable();
+      }
       const parsed = z
         .array(
           z.object({
@@ -689,14 +794,16 @@ export class EcmClient {
           })
         )
         .max(10_000)
-        .safeParse(await jsonBody(response));
+        .safeParse(payload);
       if (!parsed.success) {
+        warnEcm("category_schema");
         return unavailable();
       }
       if (
         new Set(parsed.data.map((category) => category.id)).size !==
         parsed.data.length
       ) {
+        warnEcm("category_duplicate_id");
         return unavailable();
       }
       return parsed.data;

@@ -175,12 +175,8 @@ export function spreadsheetPictureReconcileCommand() {
       Math.abs(origin.colOff * 36_000 - frame.columnOffset) > 2 ||
       Math.abs(origin.rowOff * 36_000 - frame.rowOffset) > 2;
     if (
-      input.force ||
       moved ||
-      !previous ||
-      previous.width !== width ||
-      previous.height !== height ||
-      image.GetLockValue("noMove") !== true
+      (previous && (previous.width !== width || previous.height !== height))
     ) {
       image.SetPosition(
         range.GetCol() - 1,

@@ -32,6 +32,7 @@ const reportableOperationErrorCodes = [
   "attachment_template_stale",
   "invalid_field_config",
   "invalid_template",
+  "spreadsheet_row_delete_unsafe",
 ] as const;
 type ReportableOperationError = (typeof reportableOperationErrorCodes)[number];
 

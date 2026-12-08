@@ -177,17 +177,27 @@ export const processSpreadsheet = async (
   const root = `${env.ONLYOFFICE_DOCUMENT_BASE_URL.replace(/\/+$/u, "")}/onlyoffice/spreadsheet-jobs/${id}`;
   const inputUrl = `${root}/input.xlsx?token=${encodeURIComponent(token)}`;
   const scriptUrl = `${root}/script.js?token=${encodeURIComponent(token)}`;
+  const validatedWorkbook = options.bindings
+    ? readSpreadsheetWorkbook(validatedInput)
+    : null;
+  const validatedContract =
+    options.bindings && validatedWorkbook
+      ? resolveSpreadsheetContract(options.bindings, validatedWorkbook)
+      : null;
+  // Builder can move named ranges without moving the rules at their old addresses.
+  const previousValidation =
+    options.rowChange && validatedContract && validatedWorkbook
+      ? {
+          bindings: validatedContract,
+          workbook: { names: validatedWorkbook.names },
+        }
+      : undefined;
   const script = spreadsheetBuilderScript({
     clearRanges: options.clearRanges,
     formulaBindings: prepared.formulaBindings,
     inputUrl,
-    projectDropdownTargets: options.bindings
-      ? projectDropdownIndicatorTargets(
-          resolveSpreadsheetContract(
-            options.bindings,
-            readSpreadsheetWorkbook(validatedInput)
-          )
-        )
+    projectDropdownTargets: validatedContract
+      ? projectDropdownIndicatorTargets(validatedContract)
       : undefined,
     restorePrototypeValidation: options.bindings === undefined,
     rowChange: options.rowChange,
@@ -237,7 +247,11 @@ export const processSpreadsheet = async (
           ? normalizeSpreadsheetUploadPocAnchors(output)
           : output;
         const workbook = options.bindings
-          ? applySpreadsheetValidation(projected, options.bindings)
+          ? applySpreadsheetValidation(
+              projected,
+              options.bindings,
+              previousValidation
+            )
           : projected;
         if (workbook.byteLength > maximumFileBytes) {
           throw new Error("Spreadsheet output is too large");

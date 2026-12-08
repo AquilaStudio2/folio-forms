@@ -1,7 +1,7 @@
 {
-  "commit": "485a034e345a84c730165fef1c2fd38596c3839a",
-  "branch": "fix/admin-authoring-recovery",
-  "source_fingerprint": "92891fad2e596a0375e15830a503fc2fc4d1f22bdd3efbcd7eba40b66ed41552",
+  "commit": "3eae88e9cfafc9e564b55ad815d2daafe534ad5e",
+  "branch": "main",
+  "source_fingerprint": "ed7c5ec6ae08778c963f60da0bda5fad7b2f49090744f0c8b13e80bc3525789a",
   "source_files": 316,
   "pages": [
     {
@@ -62,7 +62,7 @@
     {
       "route": "/admin/results/",
       "file": "apps/web/src/routes/admin/results/index.tsx",
-      "line": 849
+      "line": 500
     },
     {
       "route": "/admin/results",
@@ -97,7 +97,7 @@
     {
       "route": "/forms/$publicId/fill",
       "file": "apps/web/src/routes/forms/$publicId/fill.tsx",
-      "line": 1414
+      "line": 1467
     },
     {
       "route": "/forms/$publicId/submissions",

@@ -1,7 +1,9 @@
 # Recover attachment category picker without a page refresh
 
 Status: resolved
+
 Type: task
+
 Blocked by: none
 
 ## Acceptance
