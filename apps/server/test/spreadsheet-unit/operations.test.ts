@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-test("spreadsheet operations reject native value changes and validate typed edits before attachments", async () => {
+test("spreadsheet operations validate native changes before attachments and preserve protected cells", async () => {
   const child = Bun.spawn(
     [process.execPath, `${import.meta.dir}/operations-harness.ts`],
     { stderr: "pipe", stdout: "pipe" }

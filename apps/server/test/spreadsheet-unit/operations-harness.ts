@@ -22,6 +22,7 @@ import type {
   spreadsheetManifestFieldData as ManifestFieldData,
 } from "../../src/forms/spreadsheet-fields";
 import type { OperationMetadata } from "../../src/operations/model";
+import { replaceCell } from "../http/native-cell-capture";
 import {
   descendants,
   workbookXml,
@@ -356,12 +357,18 @@ for (const action of [
   assert.equal(invalid.data, undefined);
 }
 assert.equal(calls, callsBeforeInvalid);
-const invalidBatch = metadata("save-draft");
-invalidBatch.spreadsheetTypedEdits = [
-  { fieldId: "folio_date", rowIndex: null, value: "29/02/2568" },
+const retiredOpening = metadata("save-draft");
+retiredOpening.spreadsheetTypedEdits = [
+  { fieldId: "folio_date", rowIndex: null, value: "08/12/2569" },
 ];
 await assert.rejects(
-  prepareSpreadsheetOperation(invalidBatch, savedBase, heartbeat, () => {
+  prepareSpreadsheetOperation(retiredOpening, base, heartbeat),
+  { code: "spreadsheet_opening_outdated", httpStatus: 409 }
+);
+const invalidBatch = metadata("save-draft");
+const invalidDate = replaceCell(savedBase, "D1", "29/02/2568");
+await assert.rejects(
+  prepareSpreadsheetOperation(invalidBatch, invalidDate, heartbeat, () => {
     throw new Error("Invalid date reached attachment preparation");
   }),
   (error: unknown) =>
@@ -370,17 +377,13 @@ await assert.rejects(
     error.errors.some(({ address }) => address === "D1")
 );
 const repair = metadata("save-draft");
-repair.spreadsheetTypedEdits = [
-  { fieldId: "folio_date", rowIndex: null, value: "08/12/2569" },
-  { fieldId: "folio_quantity", rowIndex: 3, value: 0 },
-];
-await prepareSpreadsheetOperation(repair, savedBase, heartbeat);
+const repaired = replaceCell(replaceCell(savedBase, "D1", 46_364), "A4", 0);
+await prepareSpreadsheetOperation(repair, repaired, heartbeat);
 assert.equal(repair.data?.date, "08/12/2569");
+assert.deepEqual(repair.data?.activities, draft.data?.activities);
 savedBase = base;
 
-const changedAgency = mutatePart(base, "xl/worksheets/sheet1.xml", (xml) =>
-  xml.replace("Agency", "Changed")
-);
+const changedAgency = replaceCell(base, "A1", "Changed");
 lockAgency = true;
 const prior = calls;
 await assert.rejects(
@@ -388,23 +391,9 @@ await assert.rejects(
   /protected cell/u
 );
 assert.equal(calls, prior);
-await assert.rejects(
-  prepareSpreadsheetOperation(metadata("save-draft"), changedAgency, heartbeat),
-  /protected cell/u
-);
-lockAgency = true;
-const lockedDraft = metadata("save-draft");
-lockedDraft.spreadsheetTypedEdits = [
-  { fieldId: "folio_agency", rowIndex: null, value: "Changed" },
-];
-await assert.rejects(
-  prepareSpreadsheetOperation(lockedDraft, base, heartbeat),
-  /locked/u
-);
 const correction = metadata("save-correction");
 correction.submissionId = "submission";
-correction.spreadsheetTypedEdits = lockedDraft.spreadsheetTypedEdits;
-await prepareSpreadsheetOperation(correction, base, heartbeat);
+await prepareSpreadsheetOperation(correction, changedAgency, heartbeat);
 assert.equal(correction.data?.agency, "Changed");
 lockAgency = false;
 
