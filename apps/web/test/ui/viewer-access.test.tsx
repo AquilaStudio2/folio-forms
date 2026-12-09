@@ -277,7 +277,7 @@ beforeEach(() => {
       pathname === "/api/submissions/submission/data" ||
       pathname === `/api/submissions/${submissionUuid}/data`
     ) {
-      const submissionId = pathname.split("/")[3];
+      const submissionId = pathname.split("/").at(-2);
       return Promise.resolve(
         Response.json({
           data: {
