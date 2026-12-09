@@ -8,7 +8,7 @@ export default defineConfig({
     {
       files: [
         "apps/web/src/routes/admin/forms/$formId.tsx",
-        "apps/web/src/routes/admin/forms/$formId/submissions/$submissionId.tsx",
+        "apps/web/src/routes/admin/results/$responseId/submissions/$submissionId.tsx",
         "apps/web/src/routes/receipt/$submissionId.tsx",
       ],
       rules: {
