@@ -189,6 +189,13 @@ export function registerResponseActionRoutes(
           attachmentBindings
         );
         const input = nativeRequest.input;
+        if (Object.hasOwn(input, "spreadsheetTypedEdits")) {
+          fail(
+            400,
+            "invalid_request",
+            "Only native spreadsheet edits are accepted"
+          );
+        }
         requireCurrentFillMethod(form, input);
         const responseId = requiredString(input, "responseId");
         const documentKey = requiredString(input, "documentKey");
@@ -409,6 +416,13 @@ export function registerResponseActionRoutes(
           attachmentBindings
         );
         const input = nativeRequest.input;
+        if (Object.hasOwn(input, "spreadsheetTypedEdits")) {
+          fail(
+            400,
+            "invalid_request",
+            "Only native spreadsheet edits are accepted"
+          );
+        }
         requireCurrentFillMethod(form, input);
         const responseId = requiredString(input, "responseId");
         const documentKey = requiredString(input, "documentKey");

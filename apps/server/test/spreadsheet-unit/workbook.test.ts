@@ -49,7 +49,10 @@ describe("spreadsheet contract and authoritative XLSX extraction", () => {
     expect(draft.data.activities).toEqual([
       { active: false, note: null, quantity: null, total: null },
     ]);
-    expect(draft.errors.map((error) => error.address)).toEqual(["A4", "D4"]);
+    expect(draft.errors).toEqual([
+      { address: "A4", message: expect.stringContaining("เฉพาะตัวเลข") },
+      { address: "D4", message: expect.stringContaining("สูตร") },
+    ]);
     expect(
       extractSpreadsheetData(workbook, contract, true).errors.map(
         (error) => error.address
@@ -96,6 +99,38 @@ describe("spreadsheet contract and authoritative XLSX extraction", () => {
     );
     expect(extractSpreadsheetData(workbook, contract, false).data.agency).toBe(
       "Thai & English"
+    );
+  });
+
+  test("decodes OOXML escaped characters once per text run", () => {
+    const base = fixtureWorkbook({
+      cells: [
+        { address: "A1", type: "s", value: 0 },
+        { address: "C1", value: "_x005F_x000A__x000A__x000D_" },
+        { address: "D1", value: 61 },
+        {
+          address: "E1",
+          formula: '="line"',
+          type: "str",
+          value: "line_x000A_",
+        },
+        { address: "F1", value: "rich" },
+        { address: "G1", value: "ข้อความเดิม" },
+      ],
+      sharedStrings: ["_x005F_x000A__x000A__x000D_"],
+    });
+    const { workbook, contract } = load(
+      mutatePart(base, "xl/worksheets/sheet1.xml", (xml) =>
+        xml.replace("<t>rich</t>", "<r><t>_x00</t></r><r><t>0A_</t></r>")
+      )
+    );
+    expect(workbook.cells.get("A1")?.value).toBe("_x000A_\n\r");
+    expect(workbook.cells.get("C1")?.value).toBe("_x000A_\n\r");
+    expect(workbook.cells.get("E1")?.value).toBe("line\n");
+    expect(workbook.cells.get("F1")?.value).toBe("_x000A_");
+    expect(workbook.cells.get("G1")?.value).toBe("ข้อความเดิม");
+    expect(extractSpreadsheetData(workbook, contract, false).data.date).toBe(
+      "1900-03-01"
     );
   });
 

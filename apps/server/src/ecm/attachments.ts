@@ -549,6 +549,7 @@ const attachmentSnapshot = (
         tableBody.lastRow - tableBody.firstRow + 1
       )
     : new Map<number, Record<string, TableAttachment | null>>();
+  const rowsLosingLastAttachment = new Set<number>();
   for (const slot of slots) {
     if (slot.rowIndex === null) {
       attachments[slot.field.key] = input.removals.has(slot.key)
@@ -563,14 +564,29 @@ const attachmentSnapshot = (
   }
   if (table) {
     attachments[table.key] = [...savedRows.values()];
+    for (const [row, values] of savedRows) {
+      if (tableBody && Object.values(values).every((value) => value === null)) {
+        rowsLosingLastAttachment.add(tableBody.firstRow + row);
+      }
+    }
   }
   const extracted = extractSpreadsheetData(
     input.workbook,
-    contract,
+    {
+      ...contract,
+      fields: contract.fields.filter((field) => !field.computed),
+      table: table
+        ? {
+            ...table,
+            columns: table.columns.filter((column) => !column.computed),
+          }
+        : null,
+    },
     input.operation.type === "submit_response" ||
       input.operation.type === "save_correction",
     attachments,
-    new Set(input.files.keys())
+    new Set(input.files.keys()),
+    rowsLosingLastAttachment
   );
   if (
     ["submit_response", "save_correction"].includes(input.operation.type) &&

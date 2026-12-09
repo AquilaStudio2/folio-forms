@@ -1,13 +1,18 @@
 import { prisma } from "@onlyoffice/db";
 
 import { spreadsheetColumnName } from "../documents/spreadsheets/contract";
-import type { SpreadsheetRange } from "../documents/spreadsheets/contract";
+import type {
+  SpreadsheetContract,
+  SpreadsheetRange,
+} from "../documents/spreadsheets/contract";
 import { processSpreadsheet } from "../documents/spreadsheets/engine";
 import { resetSpreadsheetPicturePlaceholders } from "../documents/spreadsheets/pictures";
 import {
   protectSpreadsheet,
   unprotectSpreadsheet,
 } from "../documents/spreadsheets/protection";
+import type { TypedEdit } from "../documents/spreadsheets/typed-projection";
+import { projectTypedSpreadsheet } from "../documents/spreadsheets/typed-projection";
 import {
   stripSpreadsheetUploadPoc,
   spreadsheetUploadPocTargets,
@@ -29,6 +34,7 @@ import {
 } from "../operations/object-cleanup";
 import { readObject, putObject, objectKey } from "../storage";
 import { hasSpreadsheetAttachments } from "./attachment-data";
+import { spreadsheetAnswerDateBuddhist } from "./date-value";
 
 /** Read-only copies remove only declared attachment controls; editable and legacy artifacts stay intact. */
 export const responseSpreadsheetExport = async (
@@ -94,6 +100,51 @@ const initializedSpreadsheetDraft = (
   response.draftDocumentKey !== null &&
   response.spreadsheetInitialized;
 
+const spreadsheetPrefillInput = (
+  contract: SpreadsheetContract,
+  sourceBytes: Uint8Array,
+  snapshot: Record<string, unknown>
+) => {
+  const typedDates: TypedEdit[] = [];
+  const values: {
+    address: string;
+    value: string | number | boolean | null;
+  }[] = [];
+  for (const field of contract.fields) {
+    if (field.computed || !Object.hasOwn(snapshot, field.key)) {
+      continue;
+    }
+    const value = snapshot[field.key];
+    if (field.type === "date") {
+      const date =
+        typeof value === "string" ? spreadsheetAnswerDateBuddhist(value) : null;
+      if (date === null && value !== null) {
+        throw new Error("Invalid spreadsheet Prefill date");
+      }
+      typedDates.push({ fieldId: field.id, rowIndex: null, value: date });
+      continue;
+    }
+    if (
+      typeof value !== "string" &&
+      typeof value !== "number" &&
+      typeof value !== "boolean" &&
+      value !== null
+    ) {
+      throw new Error("Invalid scalar Prefill value");
+    }
+    const range = contract.locations[field.anchor] as SpreadsheetRange;
+    values.push({
+      address: `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`,
+      value,
+    });
+  }
+  const bindings = storedSpreadsheetBindings(contract);
+  const workbook = typedDates.length
+    ? projectTypedSpreadsheet(sourceBytes, bindings, typedDates)
+    : sourceBytes;
+  return { bindings, values, workbook };
+};
+
 export const initializeSpreadsheetResponse = async (
   response: ResponseWithSnapshot,
   dependencies: SpreadsheetInitializationDependencies = {}
@@ -130,24 +181,8 @@ export const initializeSpreadsheetResponse = async (
     string,
     unknown
   >;
-  const values = contract.fields
-    .filter((field) => !field.computed && Object.hasOwn(snapshot, field.key))
-    .map((field) => {
-      const range = contract.locations[field.anchor] as SpreadsheetRange;
-      const value = snapshot[field.key];
-      if (
-        typeof value !== "string" &&
-        typeof value !== "number" &&
-        typeof value !== "boolean" &&
-        value !== null
-      ) {
-        throw new Error("Invalid scalar Prefill value");
-      }
-      return {
-        address: `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`,
-        value,
-      };
-    });
+  const prefill = spreadsheetPrefillInput(contract, sourceBytes, snapshot);
+  const { bindings, values } = prefill;
   // Template examples are not saved picker answers. A new Response starts each
   // managed answer empty; resume/resubmission already has an initialized baseline.
   for (const field of contract.fields.filter(
@@ -173,8 +208,8 @@ export const initializeSpreadsheetResponse = async (
     }
   }
   const result = await (dependencies.processSpreadsheet ?? processSpreadsheet)(
-    unprotectSpreadsheet(sourceBytes),
-    { bindings: storedSpreadsheetBindings(contract), values }
+    unprotectSpreadsheet(prefill.workbook),
+    { bindings, values }
   );
   const workbook = readSpreadsheetWorkbook(result.workbook);
   const state = resolveSpreadsheetContract(

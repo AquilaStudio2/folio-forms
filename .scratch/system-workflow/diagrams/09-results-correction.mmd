@@ -4,6 +4,7 @@ flowchart TD
     response["เลือก Response ปัจจุบัน"]
     state{"Response submitted อยู่หรือไม่"}
     draft["อ่าน Draft data และ saved document"]
+    draftDownload["Admin: ดาวน์โหลด Excel หรือ DOCX ของ Draft ที่เปิดอยู่"]
     submission["เลือก Submission ล่าสุด"]
     revision["เลือก Original หรือ Correction"]
     read["แท็บ Document / Fields และ actions นอก tablist"]
@@ -19,6 +20,7 @@ flowchart TD
     past["Admin submissions หรือ receipt ตาม submissionId"]
     search --> filters --> response --> state
     state -->|"ไม่ใช่"| draft --> read
+    draft -->|"Admin และมีไฟล์บันทึกแล้ว"| draftDownload
     state -->|"ใช่"| submission --> revision --> read
     read -->|"เฉพาะ submitted"| doc
     read -->|"เฉพาะ submitted"| pdf

@@ -56,6 +56,65 @@ const sameRowsTransition = {
   rowMapping: [0, 1, 2],
 };
 describe("local POC pending files", () => {
+  it("posts attached corrections against the selected submission after the owner starts another draft", async () => {
+    sessionStorage.clear();
+    const store = new UploadPocPendingFiles();
+    const host = {
+      ...options,
+      action: "correction",
+      publicId: "form",
+      responseId: "response",
+      submissionId: "earlier-submission",
+    };
+    const post = vi.spyOn(api, "apiPostFormData").mockResolvedValue({
+      action: "save-correction",
+      operationId: "accepted",
+      operationCapability: "poll-capability",
+      status: "pending",
+    });
+    try {
+      store.handle(
+        message({
+          type: "pending-file-set",
+          file: new File(["proof"], "proof.txt"),
+        }),
+        host
+      );
+      await store.save(
+        message({
+          action: "save-correction",
+          body: {
+            pdmsCatalogSessionId: "catalog",
+            reason: "correct",
+            spreadsheetTypedEdits: [{ fieldId: "retired", value: true }],
+          },
+          capability: "correction-capability",
+          snapshotUrl: "http://office.test/snapshot.xlsx",
+          type: "pending-file-save",
+        }),
+        host
+      );
+      expect(post).toHaveBeenCalledWith(
+        "/api/admin/results/response/correction?submissionId=earlier-submission",
+        expect.any(FormData),
+        "correction-capability"
+      );
+      const form = post.mock.calls[0]?.[1];
+      expect(form).toBeInstanceOf(FormData);
+      expect(JSON.parse(String(form?.get("payload")))).toEqual({
+        attachmentRemovals: [],
+        checkpoint: expect.any(String),
+        documentKey: host.documentKey,
+        pdmsCatalogSessionId: "catalog",
+        reason: "correct",
+        responseId: host.responseId,
+        snapshotUrl: "http://office.test/snapshot.xlsx",
+      });
+    } finally {
+      post.mockRestore();
+      sessionStorage.clear();
+    }
+  });
   it.each(["none", "file", "removal", "invalid"])(
     "rejects last-row deletion without changing %s state",
     (state) => {

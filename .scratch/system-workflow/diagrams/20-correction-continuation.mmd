@@ -6,7 +6,7 @@ flowchart TD
     next["ส่งแล้วเพิ่ม Submission ใหม่"]
     gate{"Admin เปิด Correction ได้หรือไม่"}
     block["Submission ไม่ตรงกับ Response หรือ base/workspace ใช้ไม่ได้"]
-    workspace["สร้าง workspace จาก revision ปัจจุบัน"]
+    workspace["สร้างสำเนาจาก Revision ปัจจุบัน; จัดกฎ XLSX ตามแถวจริง"]
     edit["แก้เอกสารใน workspace; XLSX เลือกไฟล์ผ่าน PoC เดิม"]
     preview["Save workspace ไม่ upload; verified transition คง pending Files/removals"]
     reason["final explicit Save Correction พร้อมเหตุผลและ required"]

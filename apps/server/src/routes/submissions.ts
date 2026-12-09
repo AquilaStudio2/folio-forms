@@ -5,7 +5,7 @@ import type { Elysia } from "elysia";
 import { createResponseAudit } from "../audit/events";
 import { requireAdmin, requireIdentity } from "../auth/identity";
 import { responsePicturePresence } from "../documents/pictures";
-import { withSpreadsheetExportSnapshot } from "../documents/spreadsheets/export-snapshot";
+import { renderSpreadsheetPdf } from "../documents/spreadsheets/checkbox-pdf";
 import { XLSX_CONTENT_TYPE } from "../documents/spreadsheets/workbook";
 import { receiptField } from "../forms/query";
 import {
@@ -313,7 +313,7 @@ export function registerSubmissionRoutes(
         try {
           pdf =
             submission.form.documentKind === "xlsx"
-              ? await withSpreadsheetExportSnapshot(
+              ? await renderSpreadsheetPdf(
                   await responseSpreadsheetExport(
                     await readObject(selected.objectKey),
                     submission.response.publishedTemplateId

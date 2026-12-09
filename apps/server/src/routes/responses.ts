@@ -2,6 +2,7 @@ import {
   prisma,
   AuditOutcome,
   ResponseStatus,
+  OperationStatus,
   FieldType,
 } from "@onlyoffice/db";
 // oxlint-disable func-style prefer-destructuring no-await-in-loop no-use-before-define no-nested-ternary complexity no-shadow -- Route modules keep declaration order and sequential persistence invariants.
@@ -17,7 +18,18 @@ import {
   requireResponseWriter,
 } from "../auth/identity";
 import { responsePicturePresence } from "../documents/pictures";
-import { withSpreadsheetExportSnapshot } from "../documents/spreadsheets/export-snapshot";
+import { decorateSpreadsheetCheckboxes } from "../documents/spreadsheets/checkbox-export";
+import { renderSpreadsheetPdf } from "../documents/spreadsheets/checkbox-pdf";
+import { processSpreadsheet } from "../documents/spreadsheets/engine";
+import {
+  overlaySpreadsheetPictures,
+  readSpreadsheetPictures,
+  restoreSpreadsheetPictureFrames,
+} from "../documents/spreadsheets/pictures";
+import {
+  projectNativeSpreadsheet,
+  restoreTypedSpreadsheetDateDisplay,
+} from "../documents/spreadsheets/typed-projection";
 import {
   readSpreadsheetWorkbook,
   XLSX_CONTENT_TYPE,
@@ -33,7 +45,11 @@ import {
   requireDocumentServerKey,
 } from "../editor/authorization";
 import { editorLeaseProof, requireActiveEditorLease } from "../editor/leases";
-import { spreadsheetPicturePresence } from "../forms/spreadsheet-fields";
+import {
+  spreadsheetContractForTemplate,
+  spreadsheetPicturePresence,
+} from "../forms/spreadsheet-fields";
+import { spreadsheetPictureFramesForTemplate } from "../forms/spreadsheet-picture-frames";
 import { fail } from "../http/errors";
 import {
   validateId,
@@ -274,10 +290,15 @@ export function registerResponseRoutes(
         const identity = await requireIdentity(request);
         requireResponseWriter(identity);
         const authorization = await requireActionEditorAuthorization(request);
+        const correction = authorization.capability.targetType === "correction";
+        const targetType = correction ? "correction" : "response";
+        if (correction) {
+          requireAdmin(identity);
+        }
         if (
           authorization.actor.id !== identity.id ||
           authorization.capability.leaseProof !==
-            editorLeaseProof(identity, "response", responseId)
+            editorLeaseProof(identity, targetType, responseId)
         ) {
           fail(
             403,
@@ -289,8 +310,10 @@ export function registerResponseRoutes(
         const response = await prisma.response.findUnique({
           select: {
             draftDocumentKey: true,
+            draftObjectKey: true,
             form: { select: { documentKind: true, version: true } },
             formId: true,
+            prefillSnapshot: { select: { lockedFields: true } },
             publishedTemplateId: true,
             publishedVersion: true,
             status: true,
@@ -301,18 +324,34 @@ export function registerResponseRoutes(
         if (!response || response.form.documentKind !== "xlsx") {
           fail(404, "not_found", "Workbook export was not found");
         }
-        if (response.userId !== identity.id) {
+        if (!correction && response.userId !== identity.id) {
           fail(
             403,
             "forbidden",
             "You may only export your own response workbook"
           );
         }
-        const documentKey = response.draftDocumentKey;
+        const workspace = correction
+          ? await prisma.editorLease.findFirst({
+              select: { workspaceDocumentKey: true, workspaceObjectKey: true },
+              where: {
+                id: authorization.capability.leaseId,
+                targetId: responseId,
+                targetType,
+              },
+            })
+          : null;
+        const documentKey = correction
+          ? workspace?.workspaceDocumentKey
+          : response.draftDocumentKey;
+        const baseKey = correction
+          ? workspace?.workspaceObjectKey
+          : response.draftObjectKey;
         if (
-          response.status !== ResponseStatus.draft ||
-          response.publishedVersion !== response.form.version ||
-          !documentKey
+          !documentKey ||
+          (!correction &&
+            (response.status !== ResponseStatus.draft ||
+              response.publishedVersion !== response.form.version))
         ) {
           fail(409, "stale_response", "The response is no longer editable");
         }
@@ -320,7 +359,7 @@ export function registerResponseRoutes(
           documentKey,
           formId: response.formId,
           targetId: responseId,
-          targetType: "response",
+          targetType,
         } as const;
         requireEditorScope(authorization, {
           ...scope,
@@ -332,17 +371,21 @@ export function registerResponseRoutes(
           request,
           documentActionBodyMaximumBytes
         );
-        if (Object.keys(input).length !== 1) {
-          fail(400, "invalid_request", "Only snapshotUrl is accepted");
+        if (Object.keys(input).some((key) => key !== "snapshotUrl")) {
+          fail(400, "invalid_request", "Unexpected workbook export property");
+        }
+        const snapshotUrl = requiredString(input, "snapshotUrl");
+        if (snapshotUrl.length > documentActionBodyMaximumBytes) {
+          fail(400, "invalid_request", "Workbook snapshot URL is too long");
         }
         let workbook = await onlyOffice.downloadEditorWorkbook({
           documentServerKey: requireDocumentServerKey(authorization),
           signal: request.signal,
-          snapshotUrl: requiredString(input, "snapshotUrl"),
+          snapshotUrl,
         });
+        let current;
         try {
-          // Validate live OOXML before sending it to a client or the converter.
-          readSpreadsheetWorkbook(workbook);
+          current = readSpreadsheetWorkbook(workbook);
         } catch {
           fail(
             422,
@@ -350,6 +393,60 @@ export function registerResponseRoutes(
             "The workbook snapshot is not a supported Excel document"
           );
         }
+        if (!baseKey) {
+          fail(409, "stale_response", "Workbook baseline is unavailable");
+        }
+        const baseBytes = await readObject(baseKey);
+        const baseline = readSpreadsheetWorkbook(baseBytes);
+        const contract = await spreadsheetContractForTemplate(
+          response.publishedTemplateId,
+          baseline
+        );
+        const locked = new Set(
+          Object.entries(
+            jsonRecord(response.prefillSnapshot?.lockedFields ?? {})
+          )
+            .filter(([, value]) => !correction && value === true)
+            .map(([tag]) => tag)
+        );
+        try {
+          workbook = projectNativeSpreadsheet(
+            baseBytes,
+            baseline,
+            current,
+            contract,
+            locked
+          );
+        } catch (error) {
+          fail(
+            422,
+            "invalid_workbook_snapshot",
+            error instanceof Error ? error.message : "ตรวจข้อมูลในเอกสารไม่สำเร็จ"
+          );
+        }
+        if (workbook !== baseBytes) {
+          const recalculated = await processSpreadsheet(workbook);
+          workbook =
+            restoreTypedSpreadsheetDateDisplay(
+              readSpreadsheetWorkbook(recalculated.workbook),
+              contract
+            ) ?? recalculated.workbook;
+        }
+        if (contract.fields.some((field) => field.type === "picture")) {
+          const pictures = readSpreadsheetPictures(current, contract, {
+            includePlaceholders: true,
+          });
+          const frames = await spreadsheetPictureFramesForTemplate(
+            response.publishedTemplateId
+          );
+          workbook = overlaySpreadsheetPictures(
+            workbook,
+            contract,
+            restoreSpreadsheetPictureFrames(pictures, frames),
+            { lockPosition: true }
+          );
+        }
+        workbook = decorateSpreadsheetCheckboxes(workbook, contract);
         workbook = await responseSpreadsheetExport(
           workbook,
           response.publishedTemplateId
@@ -364,7 +461,7 @@ export function registerResponseRoutes(
           return new Response(workbook, { headers });
         }
         try {
-          const pdf = await withSpreadsheetExportSnapshot(
+          const pdf = await renderSpreadsheetPdf(
             workbook,
             (key) => onlyOffice.convertDocxToPdf(key, true, "xlsx"),
             request.signal
@@ -421,7 +518,7 @@ export function registerResponseRoutes(
     )
     .get(
       "/api/responses/:id/draft/:format",
-      async ({ request, params, set }) => {
+      async ({ request, params, query, set }) => {
         const identity = await requireIdentity(request);
         validateId(params.id, "Response");
         if (
@@ -439,13 +536,39 @@ export function registerResponseRoutes(
         if (!response) {
           fail(404, "not_found", "Response was not found");
         }
-        if (response.userId !== identity.id && identity.role !== "viewer") {
+        const documentExport =
+          params.format === "docx" || params.format === "xlsx";
+        if (
+          response.userId !== identity.id &&
+          identity.role !== "viewer" &&
+          !(identity.role === "admin" && documentExport)
+        ) {
           fail(403, "forbidden", "You may only export your own Draft");
         }
         if (response.status !== ResponseStatus.draft) {
           fail(409, "draft_unavailable", "Only a Draft can be exported");
         }
-        if (await activeOperationForResponse(response.id)) {
+        if (
+          query.draftUpdatedAt !== undefined &&
+          query.draftUpdatedAt !== response.updatedAt.toISOString()
+        ) {
+          fail(409, "stale_draft", "The Draft snapshot is no longer current");
+        }
+        const saveInProgress =
+          identity.role === "admin" && documentExport
+            ? Boolean(
+                await prisma.operation.findFirst({
+                  select: { id: true },
+                  where: {
+                    responseId: response.id,
+                    status: {
+                      in: [OperationStatus.pending, OperationStatus.processing],
+                    },
+                  },
+                })
+              )
+            : await activeOperationForResponse(response.id);
+        if (saveInProgress) {
           fail(409, "operation_in_progress", "The Draft is still being saved");
         }
         if (params.format === "json") {
@@ -462,31 +585,41 @@ export function registerResponseRoutes(
         if (!(await objectExists(response.draftObjectKey))) {
           fail(404, "document_unavailable", "Draft document is unavailable");
         }
-        if (params.format === "docx" || params.format === "xlsx") {
+        if (documentExport) {
           if (params.format !== response.form.documentKind) {
             fail(404, "not_found", "This document format is unavailable");
           }
-          return new Response(
+          const body =
             response.form.documentKind === "xlsx"
               ? await responseSpreadsheetExport(
                   await readObject(response.draftObjectKey),
                   response.publishedTemplateId
                 )
-              : streamObject(response.draftObjectKey),
-            {
-              headers: {
-                "Content-Disposition": `attachment; filename="response-${response.id}.${response.form.documentKind}"`,
-                "Content-Type":
-                  response.form.documentKind === "xlsx"
-                    ? XLSX_CONTENT_TYPE
-                    : DOCX_CONTENT_TYPE,
-              },
-            }
-          );
+              : streamObject(response.draftObjectKey);
+          if (identity.role === "admin") {
+            await createResponseAudit({
+              action: "export_response",
+              actorId: identity.id,
+              outcome: AuditOutcome.success,
+              safeMetadata: { format: params.format, state: "draft" },
+              targetId: response.id,
+              targetType: "response",
+            });
+          }
+          return new Response(body, {
+            headers: {
+              "Cache-Control": "no-store",
+              "Content-Disposition": `attachment; filename="response-${response.id}.${response.form.documentKind}"`,
+              "Content-Type":
+                response.form.documentKind === "xlsx"
+                  ? XLSX_CONTENT_TYPE
+                  : DOCX_CONTENT_TYPE,
+            },
+          });
         }
         const pdf =
           response.form.documentKind === "xlsx"
-            ? await withSpreadsheetExportSnapshot(
+            ? await renderSpreadsheetPdf(
                 await responseSpreadsheetExport(
                   await readObject(response.draftObjectKey),
                   response.publishedTemplateId

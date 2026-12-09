@@ -39,7 +39,14 @@ import { isEditorWindowSource } from "@/features/onlyoffice/editor-window-source
 import { createPdmsPopupRelay } from "@/features/onlyoffice/pdms-popup-relay";
 import type { UploadPocHostOptions } from "@/features/onlyoffice/upload-poc-pending";
 import { UploadPocPendingFiles } from "@/features/onlyoffice/upload-poc-pending";
-import { ApiError, apiDelete, apiGet, apiPost, getToken } from "@/lib/api";
+import {
+  ApiError,
+  apiDelete,
+  apiGet,
+  apiPost,
+  getToken,
+  requestBlob,
+} from "@/lib/api";
 import { createDeferred } from "@/lib/form-lifecycle";
 
 interface DocsApi {
@@ -67,6 +74,21 @@ const changedEditorDocument = (
     fresh.bridge?.documentKey !== canonicalKey ||
     recordOrEmpty(fresh.config?.document).key !== nativeKey
   );
+};
+
+const workbookCaptureBridge = (config: EditorConfig | null) => {
+  const bridge = config?.bridge;
+  if (
+    !isNonEmptyString(bridge?.documentKey) ||
+    !bridge?.id ||
+    !bridge.pluginOrigin
+  ) {
+    throw new Error("The workbook editor is unavailable");
+  }
+  return {
+    id: bridge.id,
+    pluginOrigin: bridge.pluginOrigin,
+  };
 };
 
 const editorCommandDeadlineMs = 30_000;
@@ -123,6 +145,7 @@ export const OnlyOfficeEditor = ({
   const editorOpeningRef = useRef<{
     url: string | undefined;
     id: string;
+    draftOpeningId: string;
     revision: number;
     openingRevision: number;
     retryToken: number;
@@ -136,8 +159,16 @@ export const OnlyOfficeEditor = ({
     editorOpeningRef.current.retryToken !== retryToken ||
     editorOpeningRef.current.readOnly !== readOnly
   ) {
+    const priorOpening = editorOpeningRef.current;
+    const id = crypto.randomUUID();
     editorOpeningRef.current = {
-      id: crypto.randomUUID(),
+      // A save may reload the editor without starting a new Draft opening.
+      draftOpeningId:
+        priorOpening?.url === configUrl &&
+        priorOpening?.openingRevision === openingRevision
+          ? priorOpening.draftOpeningId
+          : id,
+      id,
       openingRevision,
       readOnly,
       retryToken,
@@ -146,6 +177,7 @@ export const OnlyOfficeEditor = ({
     };
   }
   const pdmsOpeningId = editorOpeningRef.current.id;
+  const { draftOpeningId } = editorOpeningRef.current;
   const uploadPocFilesRef = useRef<UploadPocPendingFiles | null>(null);
   if (!uploadPocFilesRef.current) {
     uploadPocFilesRef.current = new UploadPocPendingFiles();
@@ -195,9 +227,11 @@ export const OnlyOfficeEditor = ({
     sessionToken: string | null;
   } | null>(null);
   const loadedConfigUrlRef = useRef<string | null>(null);
+  const loadedDraftIssuesOpeningRef = useRef<string | null>(null);
+  const [savedDraftOpeningId, setSavedDraftOpeningId] = useState<string>();
   const [config, setConfig] = useState<EditorConfig | null>(null);
   const [checkpointPending, setCheckpointPending] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [editorError, setError] = useState<string | null>(null);
   const [attachmentNotice, setAttachmentNotice] = useState<
     string | null | undefined
   >();
@@ -210,108 +244,158 @@ export const OnlyOfficeEditor = ({
     useState<OnlyOfficeEditorState>("loading");
   const [expanded, setExpanded] = useState(false);
   const [bridgeReadyVersion, setBridgeReadyVersion] = useState(0);
+  const [preview, setPreview] = useState<{
+    url: string;
+    opening: string;
+  } | null>(null);
+  const previewRequest = useRef<AbortController | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  useEffect(
+    () => () => {
+      if (preview) {
+        URL.revokeObjectURL(preview.url);
+      }
+    },
+    [preview]
+  );
+  useEffect(() => {
+    setPreview(null);
+    setPreviewError("");
+    return () => previewRequest.current?.abort();
+  }, [pdmsOpeningId]);
 
-  useImperativeHandle(captureWorkbookRef, () => {
-    const bridge = config?.bridge;
-    const documentKey = bridge?.documentKey;
-    return async () => {
-      if (
-        uploadPocFilesRef.current?.hasPending() ||
-        candidateSourcesRef.current.size > 0
-      ) {
-        throw new Error("มีไฟล์แนบที่ยังไม่บันทึก กรุณากดบันทึกฉบับร่างหรือส่งก่อนดาวน์โหลด");
-      }
-      if (uploadPocFilesRef.current?.hasUnresolvedCommit()) {
-        throw new Error(
-          "ยังยืนยันผลบันทึกไฟล์แนบรอบเดิมไม่ได้ กรุณาตรวจผลเดิมก่อนดาวน์โหลด"
-        );
-      }
-      const source = pinnedSourceRef.current;
-      const scope = exportScopeRef.current;
-      if (
-        scope?.config !== config ||
-        !scope ||
-        !configUrl ||
-        loadedConfigUrlRef.current !== configUrl ||
-        !isNonEmptyString(documentKey) ||
-        !bridge?.id ||
-        !bridge.pluginOrigin ||
-        !leaseRef.current ||
-        scope.sessionToken !== getToken() ||
-        !isEditorWindowSource(source, surfaceRef.current) ||
-        pendingCaptureRef.current
-      ) {
-        throw new Error("The workbook editor is unavailable");
-      }
+  const captureWorkbook: CaptureWorkbook = useCallback(async () => {
+    const { id, pluginOrigin } = workbookCaptureBridge(config);
+    if (
+      uploadPocFilesRef.current?.hasPending() ||
+      candidateSourcesRef.current.size > 0
+    ) {
+      throw new Error("มีไฟล์แนบที่ยังไม่บันทึก กรุณากดบันทึกฉบับร่างหรือส่งก่อนดาวน์โหลด");
+    }
+    if (uploadPocFilesRef.current?.hasUnresolvedCommit()) {
+      throw new Error("ยังยืนยันผลบันทึกไฟล์แนบรอบเดิมไม่ได้ กรุณาตรวจผลเดิมก่อนดาวน์โหลด");
+    }
+    const source = pinnedSourceRef.current;
+    const scope = exportScopeRef.current;
+    if (
+      scope?.config !== config ||
+      !scope ||
+      !configUrl ||
+      loadedConfigUrlRef.current !== configUrl ||
+      !leaseRef.current ||
+      scope.sessionToken !== getToken() ||
+      !isEditorWindowSource(source, surfaceRef.current) ||
+      pendingCaptureRef.current
+    ) {
+      throw new Error("The workbook editor is unavailable");
+    }
 
-      const { id, pluginOrigin } = bridge;
-      const requestId = crypto.randomUUID();
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      let snapshotUrl: string;
-      try {
-        // oxlint-disable-next-line promise/avoid-new -- Resolve the one correlated plugin reply or time out.
-        snapshotUrl = await new Promise<string>((resolve, reject) => {
-          pendingCaptureRef.current = { reject, requestId, resolve };
-          timeout = setTimeout(
-            () => reject(new Error("Workbook capture timed out")),
-            20_000
-          );
-          source.postMessage(
-            {
-              bridgeId: id,
-              requestId,
-              source: "folio-parent",
-              type: "capture-workbook",
-            },
-            pluginOrigin
-          );
-        });
-      } finally {
-        clearTimeout(timeout);
-        pendingCaptureRef.current = null;
-      }
+    const requestId = crypto.randomUUID();
+    const { promise, reject, resolve } = createDeferred<string>();
+    const timeout = setTimeout(
+      () => reject(new Error("Workbook capture timed out")),
+      20_000
+    );
+    let snapshotUrl;
+    try {
+      pendingCaptureRef.current = { reject, requestId, resolve };
+      source.postMessage(
+        {
+          bridgeId: id,
+          requestId,
+          source: "folio-parent",
+          type: "capture-workbook",
+        },
+        pluginOrigin
+      );
+      snapshotUrl = await promise;
+    } finally {
+      clearTimeout(timeout);
+      pendingCaptureRef.current = null;
+    }
 
-      const isCurrentScope = () =>
-        exportScopeRef.current === scope &&
-        loadedConfigUrlRef.current === configUrl &&
-        editorOpeningRef.current?.id === pdmsOpeningId &&
-        scope.sessionToken === getToken() &&
-        pinnedSourceRef.current === source &&
-        isEditorWindowSource(source, surfaceRef.current);
-      if (!isCurrentScope()) {
+    const isCurrentScope = () =>
+      exportScopeRef.current === scope &&
+      loadedConfigUrlRef.current === configUrl &&
+      editorOpeningRef.current?.id === pdmsOpeningId &&
+      scope.sessionToken === getToken() &&
+      pinnedSourceRef.current === source &&
+      isEditorWindowSource(source, surfaceRef.current);
+    if (!isCurrentScope()) {
+      throw new Error("The workbook editor session has changed");
+    }
+    const refreshCapability = async (signal: AbortSignal) => {
+      const requestedLeaseId = leaseRef.current?.id;
+      if (!requestedLeaseId || !isCurrentScope()) {
         throw new Error("The workbook editor session has changed");
       }
-      const refreshCapability = async (signal: AbortSignal) => {
-        const requestedLeaseId = leaseRef.current?.id;
-        if (!requestedLeaseId || !isCurrentScope()) {
-          throw new Error("The workbook editor session has changed");
-        }
-        const fresh = await apiGet<EditorConfig>(
-          liveConfigPathRef.current?.() ??
-            editorConfigPath(configUrl, pdmsOpeningId),
-          { signal, timeoutMs: 10_000 }
-        );
-        signal.throwIfAborted();
-        const freshLease = fresh.bridge?.lease;
-        const activeLeaseId = leaseRef.current?.id;
-        const capability = fresh.bridge?.capabilities?.["export-workbook"];
-        if (
-          !isCurrentScope() ||
-          !freshLease ||
-          !isNonEmptyString(capability) ||
-          changedEditorDocument(scope.config, fresh) ||
-          (activeLeaseId !== requestedLeaseId &&
-            activeLeaseId !== freshLease.id)
-        ) {
-          throw new Error("The workbook editor session has changed");
-        }
-        leaseRef.current = freshLease;
-        scope.capability = capability;
-        return capability;
-      };
-      return { capability: scope.capability, refreshCapability, snapshotUrl };
+      const fresh = await apiGet<EditorConfig>(
+        liveConfigPathRef.current?.() ??
+          editorConfigPath(configUrl, pdmsOpeningId),
+        { signal, timeoutMs: 10_000 }
+      );
+      signal.throwIfAborted();
+      const freshLease = fresh.bridge?.lease;
+      const activeLeaseId = leaseRef.current?.id;
+      const capability = fresh.bridge?.capabilities?.["export-workbook"];
+      if (
+        !isCurrentScope() ||
+        !freshLease ||
+        !isNonEmptyString(capability) ||
+        changedEditorDocument(scope.config, fresh) ||
+        (activeLeaseId !== requestedLeaseId && activeLeaseId !== freshLease.id)
+      ) {
+        throw new Error("The workbook editor session has changed");
+      }
+      leaseRef.current = freshLease;
+      scope.capability = capability;
+      return capability;
     };
+    return { capability: scope.capability, refreshCapability, snapshotUrl };
   }, [config, configUrl, pdmsOpeningId]);
+  useImperativeHandle(captureWorkbookRef, () => captureWorkbook, [
+    captureWorkbook,
+  ]);
+  const showWorkbookPreview = async () => {
+    const id = config?.bridge?.uploadPoc?.responseId;
+    if (!id || previewRequest.current) {
+      return;
+    }
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    setPreviewError("");
+    try {
+      const { capability, snapshotUrl } = await captureWorkbook();
+      const blob = await requestBlob(
+        `/api/responses/${encodeURIComponent(id)}/editor-export/pdf`,
+        {
+          body: JSON.stringify({ snapshotUrl }),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Editor-Capability": capability,
+          },
+          method: "POST",
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(210_000),
+          ]),
+        }
+      );
+      if (!controller.signal.aborted) {
+        setPreview({ opening: pdmsOpeningId, url: URL.createObjectURL(blob) });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setPreviewError(
+          error instanceof Error ? error.message : "เปิดตัวอย่างไม่ได้"
+        );
+      }
+    } finally {
+      if (previewRequest.current === controller) {
+        previewRequest.current = null;
+      }
+    }
+  };
 
   const reportState = useCallback((nextState: OnlyOfficeEditorState) => {
     setEditorState(nextState);
@@ -596,6 +680,7 @@ export const OnlyOfficeEditor = ({
             sessionToken,
           };
         }
+        loadedDraftIssuesOpeningRef.current = pdmsOpeningId;
         setConfig(nextConfig);
         const mutationHold =
           nextConfig.attachmentNotice ||
@@ -1302,7 +1387,6 @@ export const OnlyOfficeEditor = ({
       ) {
         return;
       }
-
       if (
         isRecord(data) &&
         data.source === "form-bridge" &&
@@ -1339,7 +1423,13 @@ export const OnlyOfficeEditor = ({
           if (isNonEmptyString(data.snapshotUrl)) {
             pending.resolve(data.snapshotUrl);
           } else {
-            pending.reject(new Error("The workbook could not be captured"));
+            pending.reject(
+              new Error(
+                isNonEmptyString(data.error)
+                  ? data.error
+                  : "The workbook could not be captured"
+              )
+            );
           }
         }
         return;
@@ -1618,10 +1708,13 @@ export const OnlyOfficeEditor = ({
           );
         }
       }
-      if (requestSequence !== requestSequenceRef.current) {
+      if (cancelled || requestSequence !== requestSequenceRef.current) {
         return;
       }
       if (message.status === "completed") {
+        if (message.action === "save-draft") {
+          setSavedDraftOpeningId(draftOpeningId);
+        }
         documentDirtyRef.current =
           capturedEditVersionRef.current !== null &&
           documentEditVersionRef.current > capturedEditVersionRef.current;
@@ -1826,6 +1919,7 @@ export const OnlyOfficeEditor = ({
     config,
     checkpointPending,
     configUrl,
+    draftOpeningId,
     pdmsOpeningId,
     editorId,
     readOnly,
@@ -1849,9 +1943,44 @@ export const OnlyOfficeEditor = ({
     cleanupWarning === undefined
       ? config?.bridge?.uploadPoc?.cleanupWarning
       : cleanupWarning;
+  const draftIssues =
+    !readOnly &&
+    loadedDraftIssuesOpeningRef.current === pdmsOpeningId &&
+    savedDraftOpeningId !== draftOpeningId
+      ? config?.spreadsheetDraftIssues
+      : undefined;
 
+  const canPreview =
+    !readOnly &&
+    !checkpointPending &&
+    editorState === "ready" &&
+    config?.config?.documentType === "cell" &&
+    config.bridge?.uploadPoc?.responseId &&
+    config.bridge.capabilities?.["export-workbook"];
   return (
     <>
+      <div
+        aria-labelledby={
+          draftIssues?.length ? `${editorId}-draft-issues` : undefined
+        }
+        role="status"
+      >
+        {draftIssues?.length ? (
+          <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <p id={`${editorId}-draft-issues`} className="font-semibold">
+              พบข้อมูลที่ไม่ถูกต้องในไฟล์ Excel ฉบับร่างที่บันทึกไว้
+            </p>
+            <p>รายการนี้มาจากไฟล์ที่เปิด ไม่รวมการแก้ไขในหน้านี้</p>
+            <ul className="mt-1 list-disc ps-5">
+              {draftIssues.map(({ address, message }) => (
+                <li key={`${address}:${message}`}>
+                  <strong>{address}</strong>: {message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
       {activeAttachmentNotice ? (
         <p
           className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
@@ -1863,7 +1992,7 @@ export const OnlyOfficeEditor = ({
       ) : null}
       {(activeAttachmentNotice ||
         mutationState === "unresolved" ||
-        (checkpointPending && error)) &&
+        (checkpointPending && editorError)) &&
       config?.bridge?.uploadPoc?.responseId ? (
         <div className="mb-3">
           <p className="mb-2 text-sm text-[var(--ink-soft)]">
@@ -1922,10 +2051,35 @@ export const OnlyOfficeEditor = ({
         inert={mutationState !== "idle" || retiredCorrectionRef.current}
         aria-busy={mutationState === "saving"}
       >
+        {canPreview ? (
+          <div className="mb-3">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                if (preview) {
+                  setPreview(null);
+                } else {
+                  void showWorkbookPreview();
+                }
+              }}
+            >
+              {preview ? "ปิดตัวอย่าง" : "ดูตัวอย่างก่อนบันทึก"}
+            </Button>
+            {previewError ? <p role="alert">{previewError}</p> : null}
+            {preview?.opening === pdmsOpeningId ? (
+              <iframe
+                src={preview.url}
+                title="ตัวอย่างก่อนบันทึกแบบอ่านอย่างเดียว"
+                className="mt-2 h-[60vh] w-full"
+              />
+            ) : null}
+          </div>
+        ) : null}
         <EditorSurface
           config={checkpointPending ? null : config}
           editorState={editorState}
-          error={error}
+          error={editorError}
           title={title}
           expanded={expanded}
           hostRef={hostRef}

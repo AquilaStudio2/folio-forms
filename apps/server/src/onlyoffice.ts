@@ -675,6 +675,9 @@ export function editorConfig(
             ...(options.action === "correction" ? ["correction"] : []),
           ]),
           spreadsheetBindings: options.spreadsheetBindings,
+          ...(options.submissionId
+            ? { submissionId: options.submissionId }
+            : {}),
           ...(options.action === "template-edit"
             ? { savedButtons: options.uploadPocSavedButtons ?? [] }
             : {}),

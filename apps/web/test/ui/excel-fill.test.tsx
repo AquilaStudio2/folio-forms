@@ -127,6 +127,13 @@ const mount = (
   );
   return render(<Fill />);
 };
+
+const waitForEditorAction = async (name: string) => {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+};
+
 describe("Excel response actions", () => {
   it("disables Excel actions until the editor bridge is ready", async () => {
     auth.commandReady = false;
@@ -200,7 +207,7 @@ describe("Excel response actions", () => {
       const convert = vi.fn(() => pendingConversion.promise);
       mount(convert);
 
-      const pdf = await screen.findByRole("button", { name: "ดาวน์โหลด PDF" });
+      const pdf = await waitForEditorAction("ดาวน์โหลด PDF");
       await userEvent.click(pdf);
       await waitFor(() => expect(convert).toHaveBeenCalledOnce());
       expect(pdf).toBeDisabled();
@@ -228,7 +235,7 @@ describe("Excel response actions", () => {
     const pendingConversion = createDeferred<Response>();
     const convert = vi.fn((_init?: RequestInit) => pendingConversion.promise);
     mount(convert);
-    const pdf = await screen.findByRole("button", { name: "ดาวน์โหลด PDF" });
+    const pdf = await waitForEditorAction("ดาวน์โหลด PDF");
     act(() => bridge.onDirtyChange?.(true));
     await userEvent.click(pdf);
     await waitFor(() => expect(convert).toHaveBeenCalledOnce());
@@ -296,7 +303,7 @@ describe("Excel response actions", () => {
       )
       .mockReturnValueOnce(pendingConversion.promise);
     mount(convert);
-    const pdf = await screen.findByRole("button", { name: "ดาวน์โหลด PDF" });
+    const pdf = await waitForEditorAction("ดาวน์โหลด PDF");
     act(() => bridge.onDirtyChange?.(true));
 
     await userEvent.click(pdf);
@@ -343,7 +350,7 @@ describe("Excel response actions", () => {
         );
       mount(convert);
 
-      const pdf = await screen.findByRole("button", { name: "ดาวน์โหลด PDF" });
+      const pdf = await waitForEditorAction("ดาวน์โหลด PDF");
       await userEvent.click(pdf);
       await screen.findByRole("alert");
 
@@ -430,7 +437,7 @@ it("acknowledges a confirmed submission before opening the next entry and retrie
     );
   mount(undefined, start);
 
-  const submit = await screen.findByRole("button", { name: "ส่งคำตอบ" });
+  const submit = await waitForEditorAction("ส่งคำตอบ");
   await userEvent.click(submit);
   const completed = {
     action: "submit",
@@ -464,7 +471,7 @@ it("acknowledges a confirmed submission before opening the next entry and retrie
     "data-opening",
     "1"
   );
-  expect(screen.getByRole("button", { name: "ส่งคำตอบ" })).toBeEnabled();
+  await waitForEditorAction("ส่งคำตอบ");
   expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(vi.mocked(fetch).mock.calls.slice(callsBeforeRetry)).toEqual([

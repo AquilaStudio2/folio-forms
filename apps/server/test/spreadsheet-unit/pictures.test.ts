@@ -100,7 +100,7 @@ test("embedded pictures survive save/resume and stay out of answer JSON like DOC
   expect(
     extractSpreadsheetData(readSpreadsheetWorkbook(empty), contract, true)
       .errors
-  ).toEqual([{ address: "A1", message: "Required picture: Photo" }]);
+  ).toEqual([{ address: "A1", message: "กรุณาใส่รูปภาพในช่อง Photo" }]);
 });
 
 test("publication creates frames sized to the mapped merged cells, without an answer", () => {
@@ -121,7 +121,7 @@ test("publication creates frames sized to the mapped merged cells, without an an
     width: 290 * 9525,
   });
   expect(extractSpreadsheetData(workbook, contract, true).errors).toEqual([
-    { address: "A1", message: "Required picture: Photo" },
+    { address: "A1", message: "กรุณาใส่รูปภาพในช่อง Photo" },
   ]);
   const resumed = overlaySpreadsheetPictures(framed, contract, all);
   expect(

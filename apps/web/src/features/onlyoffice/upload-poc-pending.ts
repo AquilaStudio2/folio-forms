@@ -58,6 +58,7 @@ export interface UploadPocHostOptions {
   savedButtons?: unknown;
   publicId?: string;
   responseId?: string;
+  submissionId?: string;
   savedData?: unknown;
   cleanupWarning?: string | null;
   mutationNotice?: string | null;
@@ -638,6 +639,16 @@ export class UploadPocPendingFiles {
     }
   }
 
+  private static correctionPath({
+    responseId,
+    submissionId,
+  }: UploadPocHostOptions) {
+    const path = `/api/admin/results/${responseId}/correction`;
+    return submissionId
+      ? `${path}?submissionId=${encodeURIComponent(submissionId)}`
+      : path;
+  }
+
   async save(
     value: Record<string, unknown>,
     options: UploadPocHostOptions
@@ -692,10 +703,14 @@ export class UploadPocPendingFiles {
     body.set(
       "payload",
       JSON.stringify({
-        ...value.body,
         attachmentRemovals,
+        canonicalDateFields: value.body.canonicalDateFields,
         checkpoint,
+        data: value.body.data,
         documentKey: options.documentKey,
+        fillMethod: value.body.fillMethod,
+        pdmsCatalogSessionId: value.body.pdmsCatalogSessionId,
+        reason: value.body.reason,
         responseId: options.responseId,
         snapshotUrl: value.snapshotUrl,
       })
@@ -716,7 +731,7 @@ export class UploadPocPendingFiles {
     try {
       accepted = await apiPostFormData<AcceptedAttachmentOperation>(
         options.action === "correction"
-          ? `/api/admin/results/${options.responseId}/correction`
+          ? UploadPocPendingFiles.correctionPath(options)
           : `/api/forms/${options.publicId}/${value.action === "submit" ? "submit" : "draft"}`,
         body,
         value.capability

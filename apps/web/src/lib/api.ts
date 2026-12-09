@@ -593,7 +593,10 @@ export const apiGet = <T>(
   path: string,
   options?: Pick<RequestInit, "signal"> & RequestOptions
 ) => request<T>(path, options, options);
-const requestBlob = async (path: string, init?: RequestInit): Promise<Blob> => {
+export const requestBlob = async (
+  path: string,
+  init?: RequestInit
+): Promise<Blob> => {
   const headers = new Headers(init?.headers);
   const token = getToken();
   if (token) {

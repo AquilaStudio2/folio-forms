@@ -36,6 +36,7 @@ export const createHarness = ({
   nativeWorkbookCaptureUrl,
   responses = [],
   scopeIdentity,
+  submissionId,
   selection,
   serializeCommands = false,
   sessionStorageEntries = [],
@@ -298,6 +299,7 @@ export const createHarness = ({
         scopeIdentity,
         spreadsheetBindings,
         spreadsheetPictureFrames,
+        submissionId,
         tagAliases,
         targetId: "target-id",
         xlsxDraftLeaseId: "test-editor-lease",
@@ -608,6 +610,9 @@ export const createHarness = ({
     },
     worksheet: nativeValidationModel.worksheet,
   });
+  if (spreadsheetSelection?.workbook) {
+    nativeValidationModel.worksheet.workbook = spreadsheetSelection.workbook;
+  }
   nativeValidationModel.worksheet.getId = () =>
     spreadsheetSelection.sheet || "Sheet1";
   nativeValidationModel.worksheet.getRange3 = (row, column) =>

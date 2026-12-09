@@ -22,6 +22,7 @@ import type {
   spreadsheetManifestFieldData as ManifestFieldData,
 } from "../../src/forms/spreadsheet-fields";
 import type { OperationMetadata } from "../../src/operations/model";
+import { replaceCell } from "../http/native-cell-capture";
 import {
   descendants,
   workbookXml,
@@ -35,7 +36,7 @@ const state = resolveSpreadsheetContract(
   readSpreadsheetWorkbook(raw)
 );
 const base = protectSpreadsheet(raw, state);
-let output = raw;
+let output: Uint8Array | undefined;
 let savedBase = base;
 const publishedBase: { bytes?: Uint8Array } = {};
 let calls = 0;
@@ -114,9 +115,6 @@ mock.module("@onlyoffice/db", () => ({
     },
   },
 }));
-mock.module("../../src/responses/data", () => ({
-  jsonValue: (value: unknown) => value,
-}));
 mock.module("@onlyoffice/env/server", () => ({
   env: {
     BETTER_AUTH_SECRET: "spreadsheet-operations-test-only-auth-secret",
@@ -157,7 +155,7 @@ mock.module("../../src/documents/spreadsheets/engine", () => ({
     calls += 1;
     workerInput = input;
     workerOptions = options;
-    return Promise.resolve({ workbook: output });
+    return Promise.resolve({ workbook: output ?? input });
   },
 }));
 // Load after storage and environment mocks are registered.
@@ -178,8 +176,21 @@ const { spreadsheetDraftFieldData, spreadsheetManifestFieldData } =
   await import("../../src/forms/spreadsheet-fields");
 draftRows = spreadsheetDraftFieldData(bindings);
 manifestRows = spreadsheetManifestFieldData(bindings);
-const { prepareSpreadsheetOperation, SpreadsheetValidationError } =
+const { prepareSpreadsheetOperation: prepare, SpreadsheetValidationError } =
   await import("../../src/operations/spreadsheet-document");
+const prepareSpreadsheetOperation = (
+  metadata: OperationMetadata,
+  snapshot: Uint8Array,
+  heartbeat: () => Promise<unknown>,
+  prepareAttachments?: Parameters<typeof prepare>[4]
+) =>
+  prepare(
+    metadata,
+    metadata.workspaceDocumentKey ?? pickerDocumentKey,
+    snapshot,
+    heartbeat,
+    prepareAttachments
+  );
 const metadata = (action: OperationMetadata["action"]): OperationMetadata => ({
   action,
   bindingRevision: 2,
@@ -187,7 +198,7 @@ const metadata = (action: OperationMetadata["action"]): OperationMetadata => ({
   formId: "form",
   responseId: "response",
   stagedObjectKey: "staged",
-  ...(action === "save-correction"
+  ...(action === "save-correction" || action === "save-correction-workspace"
     ? {
         workspaceDocumentKey: "correction-workspace",
         workspaceLeaseId: "fixture-lease",
@@ -230,6 +241,55 @@ const trackedTemplateCapture = (bytes: Uint8Array) =>
   );
 const heartbeat = () => Promise.resolve();
 
+// Load response validators only after the fixture's infrastructure mocks.
+const { changedResponseData, manifestFieldValueMatches } =
+  await import("../../src/responses/data");
+const dateBindings = spreadsheetBindingSchema.parse({
+  ...bindings,
+  table: {
+    ...bindings.table,
+    columns: bindings.table?.columns.map((column) =>
+      column.key === "note" ? { ...column, type: "date" } : column
+    ),
+  },
+});
+assert.deepEqual(
+  changedResponseData(
+    {
+      activities: [{ note: "2024-02-29" }],
+      agency: "2026-12-08",
+      date: "2026-12-08",
+    },
+    {
+      activities: [{ note: "29/02/2567" }],
+      agency: "08/12/2569",
+      date: "08/12/2569",
+    },
+    dateBindings
+  ),
+  { agency: "08/12/2569" }
+);
+const dateDefinition = { options: null, type: "date" } as const;
+assert.equal(
+  manifestFieldValueMatches(dateDefinition, "29/02/2567", true),
+  true
+);
+assert.equal(
+  manifestFieldValueMatches(dateDefinition, "29/02/2568", true),
+  false
+);
+assert.equal(manifestFieldValueMatches(dateDefinition, "29/02/2567"), false);
+
+const staleOpening = metadata("save-draft");
+await assert.rejects(
+  prepare(staleOpening, "superseded", base, heartbeat, () => {
+    throw new Error("Stale opening reached attachment preparation");
+  }),
+  /opening is no longer current/u
+);
+assert.equal(calls, 0);
+assert.equal(staleOpening.data, undefined);
+
 // Altered styles are discarded because the server worker receives its trusted base.
 const pasted = mutatePart(base, "xl/styles.xml", (xml) =>
   xml.replaceAll('locked="1"', 'locked="0"')
@@ -249,13 +309,7 @@ assert.equal(
   descendants(workbookXml(canonical).sheet, "sheetProtection").length,
   1
 );
-assert.deepEqual(workerOptions.clearRanges, [
-  "A1:B1",
-  "D1:D1",
-  "A4:A8",
-  "B4:B8",
-  "C4:C8",
-]);
+assert.deepEqual(workerOptions.clearRanges, []);
 assert.equal(draft.spreadsheetState, undefined);
 assert.deepEqual(draft.data, {
   activities: [
@@ -263,33 +317,73 @@ assert.deepEqual(draft.data, {
     { active: true, note: "Last", quantity: 4, total: 8 },
   ],
   agency: "Agency",
-  date: "1900-03-01",
+  date: "01/03/2443",
 });
 
-// An invalid draft is recoverable and retains per-cell diagnostics. Submission rejects it.
-output = mutatePart(raw, "xl/worksheets/sheet1.xml", (xml) =>
-  xml.replace(
-    '<c r="A4" t="n" s="0"><v>0</v></c>',
-    '<c r="A4" t="inlineStr"><is><t>invalid</t></is></c>'
-  )
-);
-const invalid = metadata("save-draft");
-await prepareSpreadsheetOperation(invalid, base, heartbeat);
-assert.ok(
-  Array.isArray(invalid.spreadsheetErrors) &&
-    invalid.spreadsheetErrors.some(
-      (error: { address: string }) => error.address === "A4"
+// Legacy invalid cells open unchanged but no response write may pass them through.
+savedBase = mutatePart(base, "xl/worksheets/sheet1.xml", (xml) =>
+  xml
+    .replace(
+      /<c r="A4"[^>]*>.*?<\/c>/u,
+      '<c r="A4" t="inlineStr"><is><t>invalid</t></is></c>'
+    )
+    .replace(
+      /<c r="D1"[^>]*>.*?<\/c>/u,
+      '<c r="D1" t="inlineStr"><is><t>2026-12-08</t></is></c>'
     )
 );
+const callsBeforeInvalid = calls;
+for (const action of [
+  "save-draft",
+  "submit",
+  "save-correction",
+  "save-correction-workspace",
+] as const) {
+  const invalid = metadata(action);
+  // oxlint-disable-next-line no-await-in-loop -- Exercise every write action at the persistence boundary.
+  await assert.rejects(
+    prepareSpreadsheetOperation(invalid, savedBase, heartbeat, () => {
+      throw new Error("Invalid values reached attachment preparation");
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof SpreadsheetValidationError);
+      assert.deepEqual(error.errors.map(({ address }) => address).toSorted(), [
+        "A4",
+        "D1",
+      ]);
+      return true;
+    }
+  );
+  assert.equal(invalid.data, undefined);
+}
+assert.equal(calls, callsBeforeInvalid);
+const retiredOpening = metadata("save-draft");
+retiredOpening.spreadsheetTypedEdits = [
+  { fieldId: "folio_date", rowIndex: null, value: "08/12/2569" },
+];
 await assert.rejects(
-  prepareSpreadsheetOperation(metadata("submit"), base, heartbeat),
-  SpreadsheetValidationError
+  prepareSpreadsheetOperation(retiredOpening, base, heartbeat),
+  { code: "spreadsheet_opening_outdated", httpStatus: 409 }
 );
-output = raw;
+const invalidBatch = metadata("save-draft");
+const invalidDate = replaceCell(savedBase, "D1", "29/02/2568");
+await assert.rejects(
+  prepareSpreadsheetOperation(invalidBatch, invalidDate, heartbeat, () => {
+    throw new Error("Invalid date reached attachment preparation");
+  }),
+  (error: unknown) =>
+    error instanceof SpreadsheetValidationError &&
+    error.errors.some(({ address }) => address === "A4") &&
+    error.errors.some(({ address }) => address === "D1")
+);
+const repair = metadata("save-draft");
+const repaired = replaceCell(replaceCell(savedBase, "D1", 46_364), "A4", 0);
+await prepareSpreadsheetOperation(repair, repaired, heartbeat);
+assert.equal(repair.data?.date, "08/12/2569");
+assert.deepEqual(repair.data?.activities, draft.data?.activities);
+savedBase = base;
 
-const changedAgency = mutatePart(base, "xl/worksheets/sheet1.xml", (xml) =>
-  xml.replace("Agency", "Changed")
-);
+const changedAgency = replaceCell(base, "A1", "Changed");
 lockAgency = true;
 const prior = calls;
 await assert.rejects(
@@ -300,11 +394,7 @@ assert.equal(calls, prior);
 const correction = metadata("save-correction");
 correction.submissionId = "submission";
 await prepareSpreadsheetOperation(correction, changedAgency, heartbeat);
-assert.ok(
-  (workerOptions.values as { address: string; value: unknown }[]).some(
-    (cell) => cell.address === "A1" && cell.value === "Changed"
-  )
-);
+assert.equal(correction.data?.agency, "Changed");
 lockAgency = false;
 
 const badRow = metadata("submit");
@@ -337,13 +427,7 @@ const shiftedContract = resolveSpreadsheetContract(
 savedBase = protectSpreadsheet(shifted, shiftedContract);
 output = shifted;
 await prepareSpreadsheetOperation(metadata("save-draft"), savedBase, heartbeat);
-assert.deepEqual(workerOptions.clearRanges, [
-  "A2:B2",
-  "D2:D2",
-  "A4:A9",
-  "B4:B9",
-  "C4:C9",
-]);
+assert.deepEqual(workerOptions.clearRanges, []);
 const movedByClient = mutatePart(savedBase, "xl/workbook.xml", (xml) =>
   xml.replaceAll("$A$4:$D$9", "$A$4:$D$10")
 );
@@ -354,7 +438,7 @@ await assert.rejects(
 );
 assert.equal(calls, callsBeforeRelocation);
 savedBase = base;
-output = raw;
+output = undefined;
 
 // Saving a Template Draft retains native content and unfinished mappings,
 // without starting a publication worker or rejecting incomplete table setup.
@@ -499,7 +583,7 @@ await assert.rejects(
     error instanceof SpreadsheetValidationError &&
     error.errors.some(
       (item) =>
-        item.address === "G2" && item.message === "Required picture: Photo"
+        item.address === "G2" && item.message === "กรุณาใส่รูปภาพในช่อง Photo"
     )
 );
 const pictureSubmission = metadata("submit");
@@ -609,7 +693,7 @@ for (const action of ["submit", "save-correction"] as const) {
     prepareSpreadsheetOperation(unchanged, resumedFrame, heartbeat),
     (error: unknown) =>
       error instanceof SpreadsheetValidationError &&
-      error.errors.some((item) => item.message === "Required picture: Photo")
+      error.errors.some((item) => item.message === "กรุณาใส่รูปภาพในช่อง Photo")
   );
 }
 const actualReplacement = overlaySpreadsheetPictures(
@@ -761,7 +845,7 @@ await assert.rejects(
   prepareSpreadsheetOperation(metadata("submit"), deletedPhoto, heartbeat),
   (error: unknown) =>
     error instanceof SpreadsheetValidationError &&
-    error.errors.some((item) => item.message === "Required picture: Photo")
+    error.errors.some((item) => item.message === "กรุณาใส่รูปภาพในช่อง Photo")
 );
 const userMoved = mutatePart(userResize, adminDrawingPath, (xml) =>
   xml.replace("<xdr:row>2</xdr:row>", "<xdr:row>3</xdr:row>")
@@ -830,7 +914,7 @@ for (const unsafe of [
   ),
 ]) {
   savedBase = unsafe;
-  const before = calls;
+  const before: number = calls;
   const operation = rowOperation("delete", 1);
   // oxlint-disable-next-line no-await-in-loop -- Each case sets a different trusted artifact.
   await assert.rejects(
@@ -858,6 +942,8 @@ savedBase = deleteSnapshot([{ address: "F5", style: 1 }]);
 output = fixtureWorkbook({
   cells: [
     { address: "C4", value: "First" },
+    { address: "B4", value: false },
+    { address: "D4", formula: "A4*2", value: 0 },
     { address: "F9", value: "Footer" },
   ],
   names: {
@@ -904,7 +990,9 @@ const pickerWorkbook = (
   fixtureWorkbook({
     cells: [
       { address: `A${row}`, value: quantity },
+      { address: `B${row}`, value: false },
       { address: `C${row}`, value: project },
+      { address: `D${row}`, formula: `A${row}*2`, value: quantity * 2 },
     ],
     names: {
       folio_agency: "'Form'!$A$1:$B$1",

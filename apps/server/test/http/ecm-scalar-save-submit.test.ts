@@ -10,7 +10,10 @@ import { z } from "zod";
 import { createApp } from "../../src/app";
 import type { Identity } from "../../src/auth/identity";
 import { requireIdentity } from "../../src/auth/identity";
-import { templateRelationshipPartPath } from "../../src/documents/package";
+import {
+  resolveTemplateRelationshipTarget,
+  templateRelationshipPartPath,
+} from "../../src/documents/package";
 import { spreadsheetBindingSchema } from "../../src/documents/spreadsheets/contract";
 import { processSpreadsheet } from "../../src/documents/spreadsheets/engine";
 import {
@@ -54,6 +57,7 @@ import {
 } from "../../src/storage";
 import { bearerFor, createCredentialFixture, signIn } from "../fixtures/http";
 import { fixtureWorkbook, mutatePart } from "../spreadsheet-unit/fixture";
+import { replaceCell } from "./native-cell-capture";
 
 const fixtureValue = <T>(value: T | null | undefined): T => {
   if (value === null || value === undefined) {
@@ -586,29 +590,18 @@ afterAll(async () => {
     }
   }
 });
-const replaceCell = (bytes: Uint8Array, address: string, value: string) =>
-  mutatePart(bytes, "xl/worksheets/sheet1.xml", (xml) => {
-    const cell = `<c r="${address}" t="inlineStr"><is><t>${value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</t></is></c>`;
-    const existing = new RegExp(
-      `<c\\b(?=[^>]*\\br="${address}")[^>]*(?:/>|>[\\s\\S]*?</c>)`,
-      "u"
-    );
-    if (existing.test(xml)) {
-      return xml.replace(existing, cell);
-    }
-    const row = address.replace(/^[A-Z]+/u, "");
-    const existingRow = new RegExp(
-      `(<row\\b(?=[^>]*\\br="${row}")[^>]*>)([\\s\\S]*?)(</row>)`,
-      "u"
-    );
-    if (existingRow.test(xml)) {
-      return xml.replace(existingRow, `$1$2${cell}$3`);
-    }
-    return xml.replace(
-      "</sheetData>",
-      `<row r="${row}">${cell}</row></sheetData>`
-    );
-  });
+const editCapture = (
+  { documentKey }: { documentKey: string },
+  edits: Record<string, string | number>
+) => {
+  const snapshot = fixtureValue(snapshots.get(documentKey));
+  let next = snapshot;
+  for (const [address, value] of Object.entries(edits)) {
+    next = replaceCell(next, address, value);
+  }
+  snapshots.set(documentKey, next);
+  return () => snapshots.set(documentKey, snapshot);
+};
 interface Fixture {
   authSessionId: string;
   bearer: string;
@@ -828,7 +821,6 @@ const fixture = async (
       )
     );
   }
-  await putObject(objectKey, template);
   await putObject(templateObjectKey, template);
   let snapshot = template;
   if (values.year !== undefined) {
@@ -840,6 +832,7 @@ const fixture = async (
   if (values.templateMode && values.number === undefined) {
     snapshot = replaceCell(snapshot, "B2", `DOC.${id}`);
   }
+  await putObject(objectKey, snapshot);
   snapshots.set(documentKey, snapshot);
   const form = await prisma.form.create({
     data: {
@@ -964,6 +957,15 @@ const send = (
   );
   return origin ? fetch(request) : app.handle(request);
 };
+const saveNumberEdit = (
+  owner: Fixture,
+  value = `CHANGED.${crypto.randomUUID()}`,
+  files: Record<string, File> = {}
+) => {
+  editCapture(owner, { B2: value });
+  return send(owner, files);
+};
+
 const recover = (f: Fixture, checkpoint: string) =>
   app.handle(
     new Request(
@@ -1030,7 +1032,7 @@ const poll = async (f: Fixture, accepted: Response, budgetMs = 90_000) => {
     await Bun.sleep(50);
   }
 };
-const fillFirstReceiptBudget = (f: Fixture) => {
+const firstReceiptBudgetEdits = () => {
   // Each fixture receipt has a 36-character public id and 64-character token. Leave room for exactly its first complete object.
   const firstReceiptData = {
     docs_number: "DOC.42",
@@ -1051,18 +1053,11 @@ const fillFirstReceiptBudget = (f: Fixture) => {
     new TextEncoder().encode(JSON.stringify(firstReceiptData)).byteLength;
   const notes3 =
     "ค".repeat(Math.floor(remaining / 3)) + "a".repeat(remaining % 3);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(
-      replaceCell(
-        replaceCell(nativeTemplate, "B5", firstReceiptData.notes1),
-        "B6",
-        firstReceiptData.notes2
-      ),
-      "B7",
-      notes3
-    )
-  );
+  return {
+    B5: firstReceiptData.notes1,
+    B6: firstReceiptData.notes2,
+    B7: notes3,
+  };
 };
 
 const draft = async (f: Fixture) => {
@@ -1275,14 +1270,7 @@ test("a completed Draft continues only its original signed native opening and sa
   expect(
     (await open(first.operationId, rootKey, openingId, foreign)).status
   ).not.toBe(200);
-  snapshots.set(
-    rootKey,
-    replaceCell(
-      fixtureValue(snapshots.get(rootKey)),
-      "B5",
-      "newer ordinary input"
-    )
-  );
+  editCapture({ documentKey: rootKey }, { B5: "newer ordinary input" });
   const next = await poll(owner, await save(continued));
   expect(next.status).toBe("completed");
   expect(await draft(owner)).toMatchObject({ notes1: "newer ordinary input" });
@@ -1294,6 +1282,51 @@ test("a completed Draft continues only its original signed native opening and sa
   expect(second.bridge.documentKey).not.toBe(continued.bridge.documentKey);
   expect(received.length).toBe(uploads);
   expect(deleted.length).toBe(deletes);
+});
+
+test("multipart Draft rejects retired typed edits before ECM upload", async () => {
+  const owner = await fixture({ number: "DOC.BAD.EDITS", year: "2569" });
+  const uploads = received.length;
+  for (const spreadsheetTypedEdits of [
+    null,
+    [],
+    [{ fieldId: "folio_number", rowIndex: null, value: "DOC.BAD.EDITS" }],
+  ]) {
+    const response = await send(
+      owner,
+      { folio_proof: file() },
+      "draft",
+      crypto.randomUUID(),
+      { spreadsheetTypedEdits }
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: "invalid_request",
+    });
+  }
+  expect(received.length).toBe(uploads);
+});
+
+test("multipart Draft reports a typed cell mismatch without uploading or replacing the Draft", async () => {
+  const owner = await fixture();
+  const before = await prisma.response.findUniqueOrThrow({
+    where: { id: owner.response.id },
+  });
+  const uploads = received.length;
+  editCapture(owner, { B1: "2569", B2: 123 });
+  const accepted = await send(owner, { folio_proof: file() });
+  const outcome = await poll(owner, accepted);
+  expect(outcome.status).toBe("failed");
+  expect(outcome.result?.validationErrors).toEqual([
+    expect.objectContaining({ address: "B2", fieldId: "folio_number" }),
+  ]);
+  expect(received.length).toBe(uploads);
+  const saved = await prisma.response.findUniqueOrThrow({
+    where: { id: owner.response.id },
+  });
+  expect(saved.draftDocumentKey).toBe(before.draftDocumentKey);
+  expect(saved.draftObjectKey).toBe(before.draftObjectKey);
+  expect(saved.draftData).toEqual(before.draftData);
 });
 
 test("template scalar object receipt saves without year but a new upload cannot reuse own Draft receipt", async () => {
@@ -1774,13 +1807,11 @@ test("template year-only edits preserve ordinary answers without uploading uncha
   ).toBe("completed");
   const saved = attachmentSchema.parse((await draft(owner)).proof);
   await resume(owner);
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(fixtureValue(snapshots.get(owner.documentKey)), "B1", "2575")
-  );
   const uploads = received.length;
   const authentication = logins;
-  expect((await poll(owner, await send(owner, {}))).status).toBe("completed");
+  editCapture(owner, { B1: "2575" });
+  const savedYear = await poll(owner, await send(owner, {}));
+  expect(savedYear.status).toBe("completed");
   const canonical = await draft(owner);
   expect(canonical.fiscal_year).toBe("2575");
   expect(attachmentSchema.parse(canonical.proof)).toEqual(saved);
@@ -1794,13 +1825,11 @@ test("template docs_number change reuses authenticated original without picker, 
     (await poll(owner, await send(owner, { folio_proof: file() }))).status
   ).toBe("completed");
   await resume(owner);
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(fixtureValue(snapshots.get(owner.documentKey)), "B2", "CHANGED")
-  );
   const uploads = received.length;
   const reads = originalReads.length;
-  expect((await poll(owner, await send(owner, {}))).status).toBe("completed");
+  editCapture(owner, { B2: "CHANGED" });
+  const savedNumber = await poll(owner, await send(owner, {}));
+  expect(savedNumber.status).toBe("completed");
   expect(received.length).toBe(uploads + 1);
   expect(originalReads.length).toBe(reads + 1);
   expect(originalReads.at(-1)).toMatchObject({
@@ -1883,12 +1912,7 @@ test.each([
     const uploads = received.length;
     const reads = originalReads.length;
     const deletes = deleted.length;
-    const workbook = fixtureValue(snapshots.get(f.documentKey));
-    snapshots.set(
-      f.documentKey,
-      replaceCell(workbook, "B2", `CHANGED.${f.response.id}`)
-    );
-    const blocked = await poll(f, await send(f, {}));
+    const blocked = await poll(f, await saveNumberEdit(f));
     expect(blocked.status).toBe("failed");
     expect(blocked.result?.errorMessage).toContain("กรุณาเลือกไฟล์ใหม่");
     if (!name.toLowerCase().endsWith(".pdf")) {
@@ -1897,7 +1921,6 @@ test.each([
       );
     }
     expect(await draft(f)).toEqual(historical);
-    snapshots.set(f.documentKey, workbook);
     const submitted = await poll(f, await send(f, {}, "submit"));
     expect(submitted.status).toBe("completed");
     const submission = await prisma.submission.findFirstOrThrow({
@@ -1936,15 +1959,9 @@ test.each([
         .status
     ).toBe("completed");
     await resume(owner);
-    snapshots.set(
-      owner.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(owner.documentKey)),
-        "B2",
-        `CHANGED.${crypto.randomUUID()}`
-      )
+    expect((await poll(owner, await saveNumberEdit(owner))).status).toBe(
+      "completed"
     );
-    expect((await poll(owner, await send(owner, {}))).status).toBe("completed");
     expect(received.at(-1)?.bytes).toEqual(bytes);
     expect(attachmentSchema.parse((await draft(owner)).proof)).toMatchObject({
       original_name: name,
@@ -1970,18 +1987,12 @@ test.each([
     ).toBe("completed");
     const saved = await draft(owner);
     await resume(owner);
-    snapshots.set(
-      owner.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(owner.documentKey)),
-        "B2",
-        `CHANGED.${crypto.randomUUID()}`
-      )
-    );
     const uploads = received.length;
     const gets = publicGets.length;
     originalReadMode = mode;
-    expect((await poll(owner, await send(owner, {}))).status).toBe("failed");
+    expect((await poll(owner, await saveNumberEdit(owner))).status).toBe(
+      "failed"
+    );
     expect(received.length).toBe(uploads);
     expect(publicGets.slice(gets).length).toBeGreaterThan(0);
     expect(
@@ -1999,18 +2010,10 @@ test("template original stalled stream expires its real transport budget before 
   ).toBe("completed");
   const saved = await draft(owner);
   await resume(owner);
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(owner.documentKey)),
-      "B2",
-      `CHANGED.${crypto.randomUUID()}`
-    )
-  );
   originalReadMode = "stalled";
   const uploads = received.length;
   const started = Date.now();
-  expect((await poll(owner, await send(owner, {}), 115_000)).status).toBe(
+  expect((await poll(owner, await saveNumberEdit(owner), 115_000)).status).toBe(
     "failed"
   );
   expect(Date.now() - started).toBeGreaterThanOrEqual(90_000);
@@ -2024,21 +2027,13 @@ test("template replacement wins over original retrieval on number change", async
     (await poll(owner, await send(owner, { folio_proof: file() }))).status
   ).toBe("completed");
   await resume(owner);
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(owner.documentKey)),
-      "B2",
-      `REPLACED.${crypto.randomUUID()}`
-    )
-  );
   const reads = originalReads.length;
   originalReadMode = "missing";
   expect(
     (
       await poll(
         owner,
-        await send(owner, {
+        await saveNumberEdit(owner, `REPLACED.${crypto.randomUUID()}`, {
           folio_proof: file(new Uint8Array([8, 9]), "new.pdf"),
         })
       )
@@ -2069,17 +2064,11 @@ test.each([
     ).toBe("completed");
     const saved = await draft(owner);
     await resume(owner);
-    snapshots.set(
-      owner.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(owner.documentKey)),
-        "B2",
-        `CHANGED.${crypto.randomUUID()}`
-      )
-    );
     originalReadMode = mode;
     const uploads = received.length;
-    expect((await poll(owner, await send(owner, {}))).status).toBe("failed");
+    expect((await poll(owner, await saveNumberEdit(owner))).status).toBe(
+      "failed"
+    );
     expect(received.length).toBe(uploads);
     expect(await draft(owner)).toEqual(saved);
   }
@@ -2100,17 +2089,11 @@ test("template same-name/size replacement with a new receipt reuses current B by
     ).status
   ).toBe("completed");
   await resume(owner);
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(owner.documentKey)),
-      "B2",
-      `CHANGED.${crypto.randomUUID()}`
-    )
-  );
   customToken = null;
   customLink = null;
-  expect((await poll(owner, await send(owner, {}))).status).toBe("completed");
+  expect((await poll(owner, await saveNumberEdit(owner))).status).toBe(
+    "completed"
+  );
   expect(received.at(-1)?.bytes).toEqual(new Uint8Array([8, 7, 6, 5]));
 });
 
@@ -2152,17 +2135,11 @@ test.each([
       });
     }
     await resume(owner);
-    snapshots.set(
-      owner.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(owner.documentKey)),
-        "B2",
-        `CHANGED.${crypto.randomUUID()}`
-      )
-    );
     const reads = originalReads.length;
     const uploads = received.length;
-    expect((await poll(owner, await send(owner, {}))).status).toBe("failed");
+    expect((await poll(owner, await saveNumberEdit(owner))).status).toBe(
+      "failed"
+    );
     expect(originalReads.length).toBe(reads);
     expect(received.length).toBe(uploads);
     expect(await draft(owner)).toEqual(saved);
@@ -2311,19 +2288,7 @@ test("Correction validates reason, required physical slots and eligibility befor
   expect(await viewerSession.json()).toMatchObject({
     user: { id: viewer.identity.id, role: "viewer" },
   });
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(owner.documentKey)),
-      "B12",
-      "active ordinary row"
-    )
-  );
-  expect(
-    readSpreadsheetWorkbook(
-      fixtureValue(snapshots.get(owner.documentKey))
-    ).cells.get("B12")?.value
-  ).toBe("active ordinary row");
+  editCapture(owner, { B12: "active ordinary row" });
   const submitted = await poll(
     owner,
     await send(
@@ -2806,14 +2771,7 @@ test("template Correction freezes catalog routing and preserves history while re
     expect(removed.status).toBe(200);
   }
   const next = await openCorrection(owner, admin);
-  snapshots.set(
-    next.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(next.documentKey)),
-      "B2",
-      `CORRECTION.${owner.response.id}`
-    )
-  );
+  editCapture(next, { B2: `CORRECTION.${owner.response.id}` });
   const operationResult3 = await poll(
     admin,
     await postCorrection(owner, admin, next, {}, {}, true)
@@ -2943,16 +2901,9 @@ test("Correction metadata and removal preserve older selected file versions and 
   });
   const original = z.record(z.string(), z.unknown()).parse(submission.data);
   const bridge = await openCorrection(owner, admin);
-  snapshots.set(
-    bridge.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(bridge.documentKey)),
-      "B2",
-      "CORRECTED.57"
-    )
-  );
   const uploads = received.length;
   const deletes = deleted.length;
+  editCapture(bridge, { B2: "CORRECTED.57" });
   const corrected = await poll(
     admin,
     await postCorrection(owner, admin, bridge)
@@ -3050,14 +3001,7 @@ test("Correction metadata and removal preserve older selected file versions and 
 
 test("new XLSX round uses Published Template without copying old answers or files and keeps history readable", async () => {
   const owner = await fixture({ number: "PREVIOUS.ROUND", year: "2599" });
-  snapshots.set(
-    owner.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(owner.documentKey)),
-      "B5",
-      "previous ordinary answer"
-    )
-  );
+  editCapture(owner, { B5: "previous ordinary answer" });
   const submitted = await poll(
     owner,
     await send(owner, { folio_proof: file() }, "submit")
@@ -3107,9 +3051,7 @@ test("current Fill Download projects saved URLs without controls and keeps unsav
   await resume(owner);
   const savedData = await draft(owner);
   const canonical = fixtureValue(snapshots.get(owner.documentKey));
-  const archive = unzipSync(
-    replaceCell(canonical, "B5", "ordinary unsaved capture")
-  );
+  const archive = unzipSync(canonical);
   const drawingPath = fixtureValue(
     Object.keys(archive).find((path) =>
       /^xl\/drawings\/[^/]+\.xml$/u.test(path)
@@ -3145,6 +3087,7 @@ test("current Fill Download projects saved URLs without controls and keeps unsav
   );
   archive["xl/media/ordinary-proof.png"] = artwork;
   snapshots.set(owner.documentKey, zipSync(archive));
+  editCapture(owner, { B5: "ordinary unsaved capture" });
   const uploads = received.length;
   const response = await app.handle(
     new Request(
@@ -3184,10 +3127,33 @@ test("current Fill Download projects saved URLs without controls and keeps unsav
   const sheet = strFromU8(fixtureValue(exported.archive[exported.sheetPath]));
   expect(sheet).not.toContain("oleObject");
   expect(sheet).toContain("sheetProtection");
-  expect(strFromU8(fixtureValue(exported.archive[drawingPath]))).toContain(
-    "Unrelated artwork"
+  const exportedDrawing = spreadsheetXmlTree(
+    strFromU8(fixtureValue(exported.archive[drawingPath]))
   );
-  expect(exported.archive["xl/media/ordinary-proof.png"]).toEqual(artwork);
+  const exportedArt = fixtureValue(
+    xmlElements(exportedDrawing, "pic").find((picture) =>
+      xmlElements(picture, "cNvPr").some(
+        (properties) => properties.attributes.name === "Unrelated artwork"
+      )
+    )
+  );
+  const embed = fixtureValue(
+    Object.entries(
+      fixtureValue(xmlElements(exportedArt, "blip")[0]).attributes
+    ).find(([key]) => key.endsWith(":embed"))?.[1]
+  );
+  const exportedRelations = spreadsheetXmlTree(
+    strFromU8(fixtureValue(exported.archive[relPath]))
+  );
+  const artTarget = fixtureValue(
+    resolveTemplateRelationshipTarget(
+      drawingPath,
+      xmlElements(exportedRelations, "Relationship").find(
+        (relation) => relation.attributes.Id === embed
+      )?.attributes.Target
+    )
+  );
+  expect(exported.archive[artTarget]).toEqual(artwork);
   const persisted = await prisma.response.findUniqueOrThrow({
     where: { id: owner.response.id },
   });
@@ -3492,10 +3458,7 @@ for (const templateMode of [false, true]) {
       templateMode,
     });
     const typedUrl = "https://example.test/not-a-receipt";
-    snapshots.set(
-      f.documentKey,
-      replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B5", typedUrl)
-    );
+    editCapture(f, { B5: typedUrl });
     const uploads = received.length;
     const completed = await poll(
       f,
@@ -3655,7 +3618,7 @@ for (const templateMode of [false, true]) {
     );
     expect(result.status).toBe("failed");
     expect(result.result?.errorMessage).toContain(
-      "Required field: รายการ (B12)"
+      "ยังไม่ได้กรอกช่องบังคับ: รายการ (B12)"
     );
     expect(received.length).toBe(uploads);
     expect(await draft(f)).toEqual({});
@@ -3677,22 +3640,15 @@ for (const templateMode of [false, true]) {
       tableItemRequired: true,
       templateMode,
     });
-    snapshots.set(
-      active.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(active.documentKey)),
-        "B12",
-        "รายการจริง"
-      )
-    );
     const uploads = received.length;
+    editCapture(active, { B12: "รายการจริง" });
     const activeSubmission = await poll(
       active,
       await send(active, { folio_proof: file() }, "submit")
     );
     expect(activeSubmission.status).toBe("failed");
     expect(activeSubmission.result?.errorMessage).toContain(
-      "Required attachment: หลักฐานรายแถว (แถว 3)"
+      "กรุณาแนบไฟล์ในช่อง หลักฐานรายแถว (แถว 3)"
     );
     expect(received.length).toBe(uploads);
   });
@@ -3703,14 +3659,7 @@ for (const templateMode of [false, true]) {
       tableItemRequired: true,
       templateMode,
     });
-    snapshots.set(
-      f.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(f.documentKey)),
-        "B12",
-        "รายการจริง"
-      )
-    );
+    editCapture(f, { B12: "รายการจริง" });
     const result = await poll(
       f,
       await send(
@@ -3839,14 +3788,7 @@ for (const templateMode of [false, true]) {
 
   test(`${templateMode ? "template " : ""}table rejects unsafe native captures before upload and preserves distinct physical files`, async () => {
     const f = await fixture({ tableAttachments: true, templateMode });
-    snapshots.set(
-      f.documentKey,
-      replaceCell(
-        replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B10", "A"),
-        "B12",
-        "B"
-      )
-    );
+    editCapture(f, { B10: "A", B12: "B" });
     const initial = await poll(
       f,
       await send(f, {
@@ -3930,7 +3872,8 @@ for (const templateMode of [false, true]) {
       const original = await fetch(fixtureValue(attachment).file_link);
       expect(new Uint8Array(await original.arrayBuffer())).toEqual(bytes);
     }
-    snapshots.set(f.documentKey, replaceCell(workbook, "B10", "ordinary edit"));
+    snapshots.set(f.documentKey, workbook);
+    editCapture(f, { B10: "ordinary edit" });
     const ordinarySave = await poll(f, await send(f, {}));
     expect(ordinarySave.status).toBe("completed");
     expect(received.length).toBe(uploads);
@@ -4257,7 +4200,7 @@ test("template table rejects invalid Draft files and requires other attachment c
   );
   expect(required.status).toBe("failed");
   expect(required.result?.errorMessage).toContain(
-    "Required attachment: หลักฐานรายแถว (แถว 3)"
+    "กรุณาแนบไฟล์ในช่อง หลักฐานรายแถว (แถว 3)"
   );
   expect(received.length).toBe(uploads);
   expect(await draft(f)).toEqual({});
@@ -4692,12 +4635,8 @@ test("table metadata changes reupload saved original bytes for every physical sl
   );
   expect(initial.status).toBe("completed");
   await resume(f);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B2", "DOC.43")
-  );
   const uploads = received.length;
-  const changed = await poll(f, await send(f, {}));
+  const changed = await poll(f, await saveNumberEdit(f, "DOC.43"));
   expect(changed.status).toBe("completed");
   expect(
     received.slice(uploads).map((entry) => ({
@@ -4765,18 +4704,13 @@ test("template table removes overwritten row A and reuses surviving B original b
     tableRowsSchema.parse(savedDraft7.rows).map((row) => row.proof?.row_index)
   ).toEqual([1]);
   await resume(f);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(f.documentKey)),
-      "B2",
-      `SURVIVOR.${f.response.id}`
-    )
-  );
   customToken = null;
   customLink = null;
   const reads = originalReads.length;
-  const reused = await poll(f, await send(f, {}));
+  const reused = await poll(
+    f,
+    await saveNumberEdit(f, `SURVIVOR.${f.response.id}`)
+  );
   expect(reused.status, String(reused.result?.errorMessage)).toBe("completed");
   expect(originalReads.length).toBe(reads + 1);
   expect(
@@ -4827,17 +4761,12 @@ test("template table metadata reuse reads every shifted physical slot through th
   );
   expect(operationResult18.status).toBe("completed");
   await resume(f);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(f.documentKey)),
-      "B2",
-      `CHANGED.${f.response.id}`
-    )
-  );
   const uploads = received.length;
   const reads = originalReads.length;
-  const changed = await poll(f, await send(f, {}));
+  const changed = await poll(
+    f,
+    await saveNumberEdit(f, `CHANGED.${f.response.id}`)
+  );
   expect(changed.status, String(changed.result?.errorMessage)).toBe(
     "completed"
   );
@@ -4927,17 +4856,12 @@ test("template table ambiguous or missing current-alias digests stop metadata re
     });
     const before = await draft(f);
     await resume(f);
-    snapshots.set(
-      f.documentKey,
-      replaceCell(
-        fixtureValue(snapshots.get(f.documentKey)),
-        "B2",
-        `CHANGED.${f.response.id}`
-      )
-    );
     const uploads = received.length;
     const reads = originalReads.length;
-    const changed = await poll(f, await send(f, {}));
+    const changed = await poll(
+      f,
+      await saveNumberEdit(f, `CHANGED.${f.response.id}`)
+    );
     expect(changed.status).toBe("failed");
     expect(changed.result?.errorMessage).toContain(
       "หลักฐานรายแถว / แถว 1: อ่านไฟล์ต้นฉบับเดิมไม่ได้"
@@ -5348,13 +5272,9 @@ test("Draft metadata change refetches original bytes without reselection and cle
   expect(received.length).toBe(uploads);
   expect(logins).toBe(authentication);
   await resume(f);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B2", "DOC.43")
-  );
   const cleanup = Promise.withResolvers<undefined>();
   deleteSettlements.set(old.file_token, cleanup);
-  const operationOutcome4 = await poll(f, await send(f, {}));
+  const operationOutcome4 = await poll(f, await saveNumberEdit(f, "DOC.43"));
   expect(operationOutcome4.status).toBe("completed");
   await cleanup.promise;
   const canonicalData5 = await draft(f);
@@ -5475,14 +5395,11 @@ test("metadata refetch rejects redirects and actual oversized or mismatched byte
     expect(operationOutcome17.status).toBe("completed");
     const canonical = await draft(f);
     await resume(f);
-    snapshots.set(
-      f.documentKey,
-      replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B1", "2571")
-    );
     const uploads = received.length;
     const deletes = deleted.length;
     const gets = publicGets.length;
     originalReadMode = mode;
+    editCapture(f, { B1: "2571" });
     const operationOutcome18 = await poll(f, await send(f, {}));
     expect(operationOutcome18.status).toBe("failed");
     expect(await draft(f)).toEqual(canonical);
@@ -5516,12 +5433,9 @@ test.each([2, 10_000_000])(
     const canonicalData20 = await draft(f);
     const old = attachmentSchema.parse(canonicalData20.proof);
     await resume(f);
-    snapshots.set(
-      f.documentKey,
-      replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B1", "2571")
-    );
     const cleanup = Promise.withResolvers<undefined>();
     deleteSettlements.set(old.file_token, cleanup);
+    editCapture(f, { B1: "2571" });
     const operationOutcome21 = await poll(f, await send(f, {}));
     expect(operationOutcome21.status).toBe("completed");
     await cleanup.promise;
@@ -5546,14 +5460,11 @@ test("a later original-fetch validation failure prevents every planned replaceme
   expect(operationOutcome23.status).toBe("completed");
   const canonical = await draft(f);
   await resume(f);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B1", "2571")
-  );
   originalReadMode = "wrong-size";
   const uploads = received.length;
   const deletes = deleted.length;
   const authentication = logins;
+  editCapture(f, { B1: "2571" });
   const operationOutcome24 = await poll(
     f,
     await send(f, {
@@ -5580,14 +5491,10 @@ test("replacement wins over metadata refetch and invalid removal plans cannot wr
   const oldProof = attachmentSchema.parse(oldCanonical.proof);
   const oldCleanup = Promise.withResolvers<undefined>();
   deleteSettlements.set(oldProof.file_token, oldCleanup);
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B2", "DOC.44")
-  );
   const reads = originalReads.length;
   const operationOutcome26 = await poll(
     f,
-    await send(f, {
+    await saveNumberEdit(f, "DOC.44", {
       folio_proof: file(new Uint8Array([8, 9]), "replacement.pdf"),
     })
   );
@@ -5640,13 +5547,9 @@ test("metadata refetch never sends requests to an unconfigured public file origi
   const canonical = await draft(f);
   await resume(f);
   customLink = null;
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B2", "DOC.45")
-  );
   const reads = originalReads.length;
   const uploads = received.length;
-  const operationOutcome29 = await poll(f, await send(f, {}));
+  const operationOutcome29 = await poll(f, await saveNumberEdit(f, "DOC.45"));
   expect(operationOutcome29.status).toBe("failed");
   expect(originalReads.length).toBe(reads);
   expect(received.length).toBe(uploads);
@@ -5808,16 +5711,13 @@ test("internal project save preserves files and canonical references while metad
       targetType: "response",
     },
   });
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B1", "2571")
-  );
   const uploads = received.length;
   const deletes = deleted.length;
   const authentication = logins;
   const batches = await prisma.ecmAttachmentBatch.count({
     where: { responseId: f.response.id },
   });
+  editCapture(f, { B1: "2571" });
   const result = await poll(
     f,
     await send(f, {}, "draft", crypto.randomUUID(), {
@@ -5884,13 +5784,10 @@ test("template internal row save keeps trusted file routing pending across reope
   await resume(f);
   expect(await routingPending(f)).toBe(false);
   const number = `${before.docs_number}.changed`;
-  snapshots.set(
-    f.documentKey,
-    replaceCell(fixtureValue(snapshots.get(f.documentKey)), "B2", number)
-  );
   const uploads = received.length;
   const deletes = deleted.length;
   const reads = originalReads.length;
+  editCapture(f, { B2: number });
   const internal = await poll(
     f,
     await send(f, {}, "draft", crypto.randomUUID(), {
@@ -6027,15 +5924,12 @@ test("workspace and immutable Correction transitions retain canonical files and 
     );
     snapshots.set(
       config.bridge.documentKey,
-      replaceCell(
-        await readObject(fixtureValue(workspace.workspaceObjectKey)),
-        "B5",
-        "workspace note"
-      )
+      await readObject(fixtureValue(workspace.workspaceObjectKey))
     );
     return config.bridge;
   };
   let bridge = await openWorkspace();
+  editCapture(bridge, { B5: "workspace note" });
   const workspaceSave = await poll(
     f,
     await app.handle(
@@ -6537,7 +6431,7 @@ test("multi-scalar Folio failure after verified receipts is atomic and never reu
   const f = await fixture();
   const start = received.length;
   const startDeletes = deleted.length;
-  fillFirstReceiptBudget(f);
+  const clearOversizedNotes = editCapture(f, firstReceiptBudgetEdits());
   const result = await poll(
     f,
     await send(f, {
@@ -6554,7 +6448,7 @@ test("multi-scalar Folio failure after verified receipts is atomic and never reu
       fixtureValue(received[start + 1]).token,
     ].toSorted()
   );
-  snapshots.set(f.documentKey, nativeTemplate);
+  clearOversizedNotes();
   const retried = await poll(
     f,
     await send(f, {
@@ -6671,18 +6565,7 @@ test.each([262_144, 262_145])(
       target - new TextEncoder().encode(JSON.stringify(expected)).byteLength;
     const notes3 =
       "ค".repeat(Math.floor(remaining / 3)) + "a".repeat(remaining % 3);
-    snapshots.set(
-      f.documentKey,
-      replaceCell(
-        replaceCell(
-          replaceCell(nativeTemplate, "B5", expected.notes1),
-          "B6",
-          expected.notes2
-        ),
-        "B7",
-        notes3
-      )
-    );
+    editCapture(f, { B5: expected.notes1, B6: expected.notes2, B7: notes3 });
     const result = await poll(f, await send(f, { folio_proof: file() }));
     expect(result.status).toBe(target === 262_144 ? "completed" : "failed");
     const data = await draft(f);
@@ -6762,8 +6645,8 @@ test("client receipt objects never establish attachment ownership or start auth"
 test("failed canceled-batch cleanup keeps an independent mutation fence while canonical Draft remains readable", async () => {
   const f = await fixture();
   const start = received.length;
-  fillFirstReceiptBudget(f);
   deleteFails = true;
+  editCapture(f, firstReceiptBudgetEdits());
   const result = await poll(
     f,
     await send(f, { folio_other: file(), folio_proof: file() })
@@ -8096,14 +7979,7 @@ test("whole-Response deletion snapshots Submission, Correction, workspace and Op
   );
   expect(submitted.status).toBe("completed");
   const bridge = await openCorrection(owner, admin);
-  snapshots.set(
-    bridge.documentKey,
-    replaceCell(
-      fixtureValue(snapshots.get(bridge.documentKey)),
-      "B2",
-      "DELETION.CORRECTION"
-    )
-  );
+  editCapture(bridge, { B2: "DELETION.CORRECTION" });
   const corrected = await poll(
     admin,
     await postCorrection(owner, admin, bridge)
@@ -8542,17 +8418,10 @@ test("template direct Submit keeps same-number scalar/table receipts and origina
         owner.response.id,
         owner.form.id
       );
-      snapshots.set(
-        owner.documentKey,
-        replaceCell(
-          fixtureValue(snapshots.get(owner.documentKey)),
-          "B2",
-          number
-        )
-      );
     }
     const scalar = new Uint8Array([round, 1]);
     const row = new Uint8Array([round, 2]);
+    editCapture(owner, { B2: number });
     const result = await poll(
       owner,
       await send(

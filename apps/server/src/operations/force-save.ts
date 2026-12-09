@@ -284,11 +284,11 @@ export function launchForceSave(
             recoveredCaptureKey ??
             (await operationDocumentKey(operation.documentKey));
           if (!currentObjectKey) {
-            fail(
-              500,
-              "document_unavailable",
-              "The current document snapshot is unavailable"
+            await updateOperationFailed(
+              operation.id,
+              "callback_document_unavailable"
             );
+            return;
           }
           if (!snapshot) {
             recoveredNativeSnapshot = recoveredCaptureKey !== null;
@@ -329,7 +329,7 @@ export function launchForceSave(
           ? { errorMessage: error.message }
           : error instanceof SpreadsheetValidationError
             ? {
-                errorMessage: "ตรวจสอบช่องกรอกที่ระบุก่อนส่งคำตอบ",
+                errorMessage: "ยังไม่ได้บันทึก กรุณาตรวจสอบช่องกรอกที่ระบุ",
                 validationErrors: error.errors,
               }
             : undefined

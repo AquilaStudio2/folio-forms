@@ -1,6 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { mutatePart } from "../spreadsheet-unit/fixture";
+import { planSpreadsheetRowSequence } from "../../src/documents/spreadsheets/builder-script";
+import { spreadsheetBindingSchema } from "../../src/documents/spreadsheets/contract";
+import { typedSpreadsheetRoundtripMatches } from "../../src/documents/spreadsheets/typed-projection";
+import {
+  readSpreadsheetWorkbook,
+  resolveSpreadsheetContract,
+} from "../../src/documents/spreadsheets/workbook";
+import { fixtureWorkbook, mutatePart } from "../spreadsheet-unit/fixture";
 import { calculationFixture, largeFixture, rowFixture } from "./fixtures";
 import {
   descendants,
@@ -11,6 +18,17 @@ import {
 
 const runtime = new SpreadsheetRuntime();
 const normalized = (value: string | undefined) => value?.replaceAll("'", "");
+const sequenceFixture = (lastRow: number) =>
+  fixtureWorkbook({
+    cells: [
+      ...Array.from({ length: 50 }, (_, index) => ({
+        address: `D${index + 4}`,
+        value: index + 1,
+      })),
+      { address: "C53", value: "Last answer" },
+    ],
+    names: { folio_body: `'Form'!$C$4:$D$${lastRow}` },
+  });
 
 const cellBorder = (
   workbook: ReturnType<typeof workbookXml>,
@@ -115,6 +133,144 @@ describe.skipIf(process.env.RUN_SPREADSHEET_RUNTIME !== "1")(
         );
       }, 120_000);
     }
+
+    test("grows and renumbers only the seq_no Text column without overwriting custom identifiers", async () => {
+      const bindings = spreadsheetBindingSchema.parse({
+        fields: [],
+        table: {
+          anchor: "folio_body",
+          columns: [
+            {
+              id: "folio_note",
+              key: "note",
+              label: "Note",
+              offset: 0,
+              type: "text",
+            },
+            {
+              id: "folio_sequence",
+              key: "seq_no",
+              label: "Sequence",
+              offset: 1,
+              type: "text",
+            },
+          ],
+          id: "folio_table",
+          key: "field_4",
+          label: "Table",
+        },
+        version: 1,
+      });
+      let bytes = sequenceFixture(53);
+      const changeRow = async (
+        name: string,
+        change: { action: "insert" | "delete"; index: number }
+      ) => {
+        const before = readSpreadsheetWorkbook(bytes);
+        const contract = resolveSpreadsheetContract(bindings, before);
+        const planned = planSpreadsheetRowSequence(
+          before,
+          contract,
+          change,
+          new Set()
+        );
+        const input = `seq-${name}.xlsx`;
+        const output = `seq-${name}-result.xlsx`;
+        await runtime.write(input, bytes);
+        await runtime.runJob(input, {
+          outputName: output,
+          rowChange: {
+            ...change,
+            bodyName: "folio_body",
+            inputColumns: [0, 1],
+            sequence: planned?.sequence,
+          },
+        });
+        bytes = await runtime.read(output);
+        const after = readSpreadsheetWorkbook(bytes);
+        expect(
+          typedSpreadsheetRoundtripMatches(
+            before,
+            after,
+            contract,
+            resolveSpreadsheetContract(bindings, after),
+            change,
+            planned?.writes
+          )
+        ).toBe(true);
+        return after;
+      };
+      const first = await changeRow("clean-append", {
+        action: "insert",
+        index: 50,
+      });
+      expect(first.cells.get("D54")).toMatchObject({
+        formula: null,
+        value: "51",
+      });
+      const second = await changeRow("second-append", {
+        action: "insert",
+        index: 51,
+      });
+      expect(second.cells.get("D55")).toMatchObject({
+        formula: null,
+        value: "52",
+      });
+      expect(normalized(workbookXml(bytes).names.folio_body)).toBe(
+        "Form!$C$4:$D$55"
+      );
+
+      bytes = sequenceFixture(55);
+      const appended = await changeRow("append", {
+        action: "insert",
+        index: 52,
+      });
+      expect(normalized(workbookXml(bytes).names.folio_body)).toBe(
+        "Form!$C$4:$D$56"
+      );
+      for (const [address, value] of [
+        ["D54", "51"],
+        ["D55", "52"],
+        ["D56", "53"],
+      ] as const) {
+        expect(appended.cells.get(address)).toMatchObject({
+          formula: null,
+          value,
+        });
+        expect(["s", "inlineStr", "str"]).toContain(
+          appended.cells.get(address)?.type ?? ""
+        );
+      }
+      expect(appended.cells.get("C53")?.value).toBe("Last answer");
+      expect(appended.cells.get("C56")?.value ?? null).toBeNull();
+
+      bytes = fixtureWorkbook({
+        cells: [
+          { address: "D4", value: 1 },
+          { address: "D5", value: "007" },
+          { address: "D6", value: 3 },
+          { address: "C6", value: "Keep this answer" },
+        ],
+        names: { folio_body: "'Form'!$C$4:$D$6" },
+      });
+      const inserted = await changeRow("middle-insert", {
+        action: "insert",
+        index: 1,
+      });
+      expect(inserted.cells.get("D5")?.value).toBe("2");
+      expect(inserted.cells.get("D6")?.value).toBe("007");
+      expect(inserted.cells.get("D7")?.value).toBe("4");
+      const deleted = await changeRow("middle-delete", {
+        action: "delete",
+        index: 1,
+      });
+      expect(normalized(workbookXml(bytes).names.folio_body)).toBe(
+        "Form!$C$4:$D$6"
+      );
+      expect(deleted.cells.get("D5")?.value).toBe("007");
+      expect(deleted.cells.get("D6")?.value).toBe("3");
+      expect(deleted.cells.get("C6")?.value).toBe("Keep this answer");
+    }, 120_000);
 
     test("deletes two rows to one, then rejects deleting the final row without changing its workbook", async () => {
       await runtime.runJob("rows-base.xlsx", {

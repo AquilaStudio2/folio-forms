@@ -1011,6 +1011,7 @@ test("runs correction saves with a reason and correction endpoint", async () => 
       },
       completedOperation({ correctionId: "correction-1", revision: 1 }),
     ],
+    submissionId: "selected-submission",
   });
   await flushPlugin();
   expect(harness.methodCalls).toContain("SetEditingRestrictions");
@@ -1032,7 +1033,7 @@ test("runs correction saves with a reason and correction endpoint", async () => 
   expect(harness.requests.map(({ method, url }) => [method, url])).toEqual([
     [
       "POST",
-      "https://api.example.test/api/admin/results/response-id/correction",
+      "https://api.example.test/api/admin/results/response-id/correction?submissionId=selected-submission",
     ],
     ["GET", "https://api.example.test/api/operations/correction-operation"],
   ]);

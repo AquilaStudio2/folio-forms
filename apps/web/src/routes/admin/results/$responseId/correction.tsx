@@ -82,6 +82,31 @@ const AdminCorrectionRoute = () => {
     }
   }, [message, saving]);
 
+  const openSavedCorrection = (
+    bridgeMessage: Extract<EditorBridgeMessage, { type: "operation" }>
+  ) => {
+    allowNavigationRef.current = true;
+    retiredWorkspaceRef.current = true;
+    navigationBlocker.reset?.();
+    const result = bridgeMessage.operation?.result;
+    if (
+      submissionId &&
+      submissionId === result?.submissionId &&
+      result.publicId
+    ) {
+      void navigate({
+        params: { formId: result.publicId, submissionId },
+        to: "/admin/forms/$formId/submissions/$submissionId",
+      });
+      return;
+    }
+    void navigate({
+      params: { responseId },
+      search: { form: undefined },
+      to: "/admin/results/$responseId",
+    });
+  };
+
   const handleBridgeMessage = (bridgeMessage: EditorBridgeMessage) => {
     if (
       bridgeMessage.type !== "operation" ||
@@ -137,14 +162,7 @@ const AdminCorrectionRoute = () => {
       }
       return;
     }
-    allowNavigationRef.current = true;
-    retiredWorkspaceRef.current = true;
-    navigationBlocker.reset?.();
-    void navigate({
-      params: { responseId },
-      search: { form: undefined },
-      to: "/admin/results/$responseId",
-    });
+    openSavedCorrection(bridgeMessage);
   };
 
   const submitCorrection = () => {

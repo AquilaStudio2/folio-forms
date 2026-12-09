@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Prisma, prisma } from "@onlyoffice/db";
 
 import { tokenDigest } from "../../src/digests";
+import { spreadsheetBuddhistDate } from "../../src/documents/spreadsheets/calendar";
 import { spreadsheetBindingSchema } from "../../src/documents/spreadsheets/contract";
 import {
   overlaySpreadsheetPictures,
@@ -54,6 +55,15 @@ const bindings = spreadsheetBindingSchema.parse({
       prefillPolicy: "lock_when_available",
     },
     {
+      id: "folio_received",
+      anchor: "folio_received",
+      key: "received",
+      label: "Received",
+      type: "date",
+      prefillPointer: "/person/birthDate",
+      prefillPolicy: "lock_when_available",
+    },
+    {
       id: "folio_photo",
       anchor: "folio_photo",
       key: "photo",
@@ -69,6 +79,7 @@ const names = {
   folio_active: "'Form'!$B$1",
   folio_score: "'Form'!$A$1",
   folio_photo: "'Form'!$C$1",
+  folio_received: "'Form'!$D$1",
 };
 const bytes = fixtureWorkbook({ cells: [], merges: [], names });
 const contract = resolveSpreadsheetContract(
@@ -140,7 +151,7 @@ afterAll(async () => {
   await prisma.handoff.deleteMany({ where: { formId: id } });
   await Promise.all(objects.map(deleteObject));
 });
-const draft = async () => {
+const draft = async (received?: string) => {
   const responseId = crypto.randomUUID();
   const userId = crypto.randomUUID();
   const key = `tests/${id}/${responseId}.xlsx`;
@@ -164,9 +175,15 @@ const draft = async () => {
       prefillSnapshot: {
         create: {
           formId: id,
-          lockedFields: { active: true },
+          lockedFields:
+            received === undefined
+              ? { active: true }
+              : { active: true, received: true },
           userId,
-          values: { active: false, score: 0 },
+          values:
+            received === undefined
+              ? { active: false, score: 0 }
+              : { active: false, received, score: 0 },
         },
       },
       publishedTemplateId: publishedId,
@@ -193,12 +210,19 @@ test("XLSX handoff preserves numeric zero and false and rejects wrong scalar typ
     email: "prefill@example.test",
     externalReference,
     publicId,
-    values: { account: { active: false, score: 0 } },
+    values: {
+      account: { active: false, score: 0 },
+      person: { birthDate: "2026-12-08" },
+    },
   });
   const handoff = await prisma.handoff.findUniqueOrThrow({
     where: { externalReferenceDigest: tokenDigest(externalReference) },
   });
-  expect(handoff.filteredValues).toEqual({ active: false, score: 0 });
+  expect(handoff.filteredValues).toEqual({
+    active: false,
+    received: "2026-12-08",
+    score: 0,
+  });
   for (const values of [
     { score: "0" },
     { active: 0 },
@@ -206,6 +230,8 @@ test("XLSX handoff preserves numeric zero and false and rejects wrong scalar typ
     { score: Infinity },
     { rows: [] },
     { score: null },
+    { received: "29/02/2567" },
+    { received: "1899-12-31" },
   ]) {
     expect(() => validateSpreadsheetPrefillValues(values, contract)).toThrow();
   }
@@ -217,6 +243,22 @@ test("XLSX handoff preserves numeric zero and false and rejects wrong scalar typ
       values: { account: { active: false, score: "0" } },
     })
   ).rejects.toThrow();
+});
+
+test("initializes a locked provider Date from ISO as a Thai calendar serial", async () => {
+  const response = await draft("2026-12-08");
+  const prepared = await initializeSpreadsheetResponse(response, {
+    processSpreadsheet: (workbook) => Promise.resolve({ workbook }),
+  });
+  objects.push(prepared.draftObjectKey as string);
+  const saved = readSpreadsheetWorkbook(
+    await readObject(prepared.draftObjectKey as string)
+  );
+  const serial = saved.cells.get("D1")?.value;
+  expect(typeof serial).toBe("number");
+  expect(spreadsheetBuddhistDate(serial as number, saved.date1904)).toBe(
+    "08/12/2569"
+  );
 });
 
 test("initialization commits canonical bytes and retires the superseded object", async () => {

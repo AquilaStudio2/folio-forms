@@ -38,6 +38,8 @@ import {
   spreadsheetClearValidationCommand,
   spreadsheetHeadersCommand,
 } from "./spreadsheet-commands.js";
+import { installSpreadsheetDateHint } from "./spreadsheet-date-hint.js";
+import { installSpreadsheetDropdown } from "./spreadsheet-dropdown.js";
 import { spreadsheetEditorSaveCheckpointCommand } from "./spreadsheet-editor-save.js";
 // oxlint-disable func-style sort-keys no-implicit-globals consistent-function-scoping complexity prefer-named-capture-group require-unicode-regexp avoid-new prefer-await-to-callbacks no-empty-function prefer-await-to-then prefer-destructuring logical-assignment-operators func-names prefer-arrow-callback no-loop-func no-use-before-define throw-new-error no-await-in-loop -- ONLYOFFICE commands are serialized into the editor sandbox.
 import {
@@ -64,6 +66,7 @@ import {
   spreadsheetUploadPocCleanupCommand,
   spreadsheetUploadPocHasMarkerCommand,
 } from "./spreadsheet-upload-poc.js";
+import { installSpreadsheetValidationDialog } from "./spreadsheet-validation-dialog.js";
 import { createUploadPocActivationLifecycle } from "./upload-poc-activation-lifecycle.js";
 import { checkUploadPocPending } from "./upload-poc-pending.js";
 
@@ -277,6 +280,7 @@ export function initializeSpreadsheet(options, setStatus) {
   let authoringActionInFlight = false;
   let pictureSavePending = false;
   let responseActionInFlight = false;
+  let workbookCaptureInFlight = false;
   let authoringMismatch = false;
   let pendingRecovery = null;
   let recoveryRequestInFlight = false;
@@ -365,6 +369,17 @@ export function initializeSpreadsheet(options, setStatus) {
     getFieldSelection: () => null,
     loadFieldRules: () => Promise.resolve(),
     runAction: (...args) => operations.runAction(...args),
+    captureWorkbook: async () => {
+      if (busy || pictureSavePending || workbookCaptureInFlight) {
+        throw new Error("กรุณารอให้การดำเนินการปัจจุบันเสร็จสิ้น");
+      }
+      workbookCaptureInFlight = true;
+      try {
+        return await office.captureWorkbook();
+      } finally {
+        workbookCaptureInFlight = false;
+      }
+    },
     onReady: () => {
       if (options.action === ACTIONS.TEMPLATE_EDIT && pendingDraft()) {
         bridge.notifyParent(
@@ -3053,6 +3068,34 @@ export function initializeSpreadsheet(options, setStatus) {
     renderList();
   } else {
     message.hidden = true;
+    if (
+      ["fill", "draft", "submit", ACTIONS.CORRECTION].includes(options.action)
+    ) {
+      const installDateHint = () =>
+        installSpreadsheetDateHint(window, bindings);
+      if (!installDateHint()) {
+        window.Asc.plugin.attachEditorEvent?.(
+          "onDocumentContentReady",
+          installDateHint
+        );
+      }
+      const installDropdown = () =>
+        installSpreadsheetDropdown(window, bindings);
+      if (!installDropdown()) {
+        window.Asc.plugin.attachEditorEvent?.(
+          "onDocumentContentReady",
+          installDropdown
+        );
+      }
+      const installValidationDialog = () =>
+        installSpreadsheetValidationDialog(window);
+      if (!installValidationDialog()) {
+        window.Asc.plugin.attachEditorEvent?.(
+          "onDocumentContentReady",
+          installValidationDialog
+        );
+      }
+    }
     busy = true;
     let initializationError = null;
     const responseReady = (
@@ -3184,7 +3227,7 @@ export function initializeSpreadsheet(options, setStatus) {
     schedulePictureGuard();
     const runResponseAction = operations.runAction;
     operations.runAction = async (...args) => {
-      if (busy || pictureSavePending) {
+      if (busy || pictureSavePending || workbookCaptureInFlight) {
         const detail = "มีการดำเนินการของฟอร์มกำลังทำงานอยู่ กรุณารอแล้วลองใหม่";
         setStatus(detail, "pending");
         // An admitted action owns its terminal acknowledgement, even while awaiting reload.
@@ -3228,7 +3271,7 @@ export function initializeSpreadsheet(options, setStatus) {
         if (!file) {
           return;
         }
-        if (busy || pictureSavePending) {
+        if (busy || pictureSavePending || workbookCaptureInFlight) {
           upload.value = "";
           setStatus(
             "มีการดำเนินการของฟอร์มกำลังทำงานอยู่ กรุณาเลือกรูปอีกครั้ง",

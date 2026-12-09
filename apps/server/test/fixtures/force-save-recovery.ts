@@ -8,22 +8,53 @@ import { Elysia } from "elysia";
 import type { Operation } from "../../src/model-types";
 
 const operation = {
+  actorId: "user-id",
+  correctionId: null,
+  createdAt: new Date(),
   documentKey: "draft-key",
+  errorCode: null,
+  formId: "form-id",
   id: crypto.randomUUID(),
+  metadata: {
+    action: "submit",
+    documentKind: "xlsx",
+    documentServerKey: `folio-xlsx-${"a".repeat(64)}`,
+    finalObjectKey: "final.xlsx",
+    formId: "form-id",
+    responseId: "response-id",
+    stagedObjectKey: "staged.xlsx",
+  },
+  ownerUserId: "user-id",
+  responseId: "response-id",
+  result: null,
+  stagingObjectKey: null,
   status: "processing",
+  submissionId: null,
+  targetId: "response-id",
+  targetType: "response",
   type: "submit_response",
-};
+  updatedAt: new Date(),
+} satisfies Operation;
 let callbackError: Error | undefined;
 let consumed = false;
 let canonicalReads = 0;
+let currentObjectKey: string | null = "current-canonical.xlsx";
+let missingPriorCapture = false;
 let finalized: unknown[] = [];
-const finished = Promise.withResolvers<undefined>();
+let finished = Promise.withResolvers<undefined>();
+let failureFinished = Promise.withResolvers<undefined>();
 const failureDetails: unknown[][] = [];
 class ValidationError extends Error {
   override name = "ValidationError";
   errors = [{ address: "U2", message: "Required field: name (U2)" }];
 }
 mock.module("@onlyoffice/db", () => ({
+  FieldType: {
+    checkbox: "checkbox",
+    date: "date",
+    picture: "picture",
+    text: "text",
+  },
   OperationStatus: {
     completed: "completed",
     failed: "failed",
@@ -36,17 +67,40 @@ mock.module("@onlyoffice/db", () => ({
         callbackClaim: { create: () => Promise.resolve({}) },
         operation: { updateMany: () => Promise.resolve({ count: 1 }) },
       }),
-    operation: { findUnique: () => Promise.resolve(operation) },
+    operation: {
+      findFirst: () =>
+        Promise.resolve(
+          missingPriorCapture ? { ...operation, status: "failed" } : null
+        ),
+      findUnique: () => Promise.resolve(operation),
+    },
   },
 }));
 mock.module("../../src/http/input", () => ({
+  asRecord: (value: unknown) => value,
+  jsonRecord: (value: unknown) => value,
   readJsonRecord: (request: Request) => request.json(),
 }));
 mock.module("../../src/documents/spreadsheets/engine", () => ({
   registerSpreadsheetBuilderRoutes: () => {},
 }));
+mock.module("../../src/documents/spreadsheets/export-snapshot", () => ({
+  spreadsheetExportSnapshot: () => assert.fail("Unexpected export"),
+}));
+mock.module("../../src/documents/spreadsheets/protection", () => ({
+  protectSpreadsheet: () => assert.fail("Unexpected protection"),
+  spreadsheetInputRanges: () => assert.fail("Unexpected range lookup"),
+}));
+mock.module("../../src/forms/spreadsheet-fields", () => ({
+  spreadsheetContractForTemplate: () =>
+    assert.fail("Unexpected contract lookup"),
+}));
+mock.module("../../src/responses/spreadsheet-document", () => ({
+  responseSpreadsheetExport: () => assert.fail("Unexpected response export"),
+}));
 mock.module("../../src/documents/spreadsheets/workbook", () => ({
   XLSX_CONTENT_TYPE: "application/octet-stream",
+  readSpreadsheetWorkbook: () => assert.fail("Unexpected workbook read"),
 }));
 mock.module("../../src/operations/spreadsheet-document", () => ({
   SpreadsheetValidationError: ValidationError,
@@ -56,6 +110,7 @@ mock.module("../../src/responses/native-document", () => ({
 }));
 mock.module("../../src/operations/object-cleanup", () => ({
   cleanupTerminalOperationObjects: () => Promise.resolve(),
+  nativeCaptureKey: () => null,
 }));
 mock.module("../../src/storage", () => ({
   DOCX_CONTENT_TYPE: "application/octet-stream",
@@ -72,9 +127,10 @@ mock.module("../../src/operations/lifecycle", () => ({
     consumed = true;
     return Promise.resolve("claimed");
   },
-  operationDocumentKey: () => Promise.resolve("old-canonical.xlsx"),
+  operationDocumentKey: () => Promise.resolve(currentObjectKey),
   updateOperationFailed: (...args: unknown[]) => {
     failureDetails.push(args);
+    failureFinished.resolve();
     return Promise.resolve(true);
   },
 }));
@@ -104,11 +160,11 @@ registerOnlyOfficeRoutes(app, {
 });
 const postCallback = () => {
   const payload = {
-    key: operation.documentKey,
+    key: operation.metadata.documentServerKey,
     status: 6,
     userdata: createCallbackUserdata({
       documentKey: operation.documentKey,
-      documentServerKey: operation.documentKey,
+      documentServerKey: operation.metadata.documentServerKey,
       operationId: operation.id,
       operationType: "submit_response",
     }),
@@ -127,7 +183,7 @@ assert.deepEqual(await (await postCallback()).json(), { error: 0 });
 assert.ok(consumed);
 assert.equal(failureDetails[0]?.[1], "callback_processing_failed");
 assert.deepEqual(failureDetails[0]?.[3], {
-  errorMessage: "ตรวจสอบช่องกรอกที่ระบุก่อนส่งคำตอบ",
+  errorMessage: "ยังไม่ได้บันทึก กรุณาตรวจสอบช่องกรอกที่ระบุ",
   validationErrors: validationError.errors,
 });
 callbackError = new Error("storage unavailable");
@@ -161,17 +217,49 @@ await assert.rejects(
 );
 
 const allowed = new Set(["http://onlyoffice"]);
-launchForceSave(
-  operation as Operation,
-  client({ error: 4, url: cachedUrl }),
-  allowed
-);
+launchForceSave(operation, client({ error: 4, url: cachedUrl }), allowed);
 await finished.promise;
 assert.equal(canonicalReads, 0);
 assert.deepEqual(finalized, [
   operation.id,
-  { key: operation.documentKey, status: 6, url: cachedUrl },
+  { key: operation.metadata.documentServerKey, status: 6, url: cachedUrl },
   undefined,
   allowed,
+  undefined,
+  undefined,
+  false,
 ]);
+finished = Promise.withResolvers<undefined>();
+launchForceSave(operation, client({ error: 4 }), allowed);
+await finished.promise;
+assert.equal(canonicalReads, 1);
+assert.deepEqual(finalized, [
+  operation.id,
+  { key: operation.metadata.documentServerKey, status: 6 },
+  new Uint8Array([1]),
+  allowed,
+  undefined,
+  undefined,
+  false,
+]);
+
+// An unchanged report cannot borrow a canonical file once the opening has rotated.
+finalized = [];
+currentObjectKey = null;
+failureFinished = Promise.withResolvers<undefined>();
+launchForceSave(operation, client({ error: 4 }), allowed);
+await failureFinished.promise;
+assert.equal(failureDetails.at(-1)?.[1], "callback_document_unavailable");
+assert.equal(canonicalReads, 1);
+assert.deepEqual(finalized, []);
+
+// An active opening with unproven failed native capture is a distinct retry case.
+currentObjectKey = "current-canonical.xlsx";
+missingPriorCapture = true;
+failureFinished = Promise.withResolvers<undefined>();
+launchForceSave(operation, client({ error: 4 }), allowed);
+await failureFinished.promise;
+assert.equal(failureDetails.at(-1)?.[1], "document_save_failed");
+assert.equal(canonicalReads, 1);
+assert.deepEqual(finalized, []);
 console.log("force-save recovery passed");
