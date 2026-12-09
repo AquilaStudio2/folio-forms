@@ -441,7 +441,7 @@ export const safeReturnPath = (value: unknown): string | null => {
 };
 
 export const isViewerResultPath = (pathname: string): boolean =>
-  /^\/admin\/results(?:\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?\/?$/u.test(
+  /^\/admin\/results(?:\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\/submissions\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?)?\/?$/u.test(
     pathname
   );
 

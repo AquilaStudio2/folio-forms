@@ -16,6 +16,7 @@ import { SESSION_KEY } from "@/lib/api";
 import { routeTree } from "@/routeTree.gen";
 
 const responseId = "11111111-1111-4111-8111-111111111111";
+const submissionUuid = "22222222-2222-4222-8222-222222222222";
 let sessionRole: Role;
 let sessionIsSso: boolean;
 let mustChangePassword: boolean;
@@ -242,7 +243,10 @@ beforeEach(() => {
         })
       );
     }
-    if (pathname === "/api/submissions/submission/corrections") {
+    if (
+      pathname === "/api/submissions/submission/corrections" ||
+      pathname === `/api/submissions/${submissionUuid}/corrections`
+    ) {
       if (historyResponse) {
         return historyResponse;
       }
@@ -269,7 +273,11 @@ beforeEach(() => {
         })
       );
     }
-    if (pathname === "/api/submissions/submission/data") {
+    if (
+      pathname === "/api/submissions/submission/data" ||
+      pathname === `/api/submissions/${submissionUuid}/data`
+    ) {
+      const submissionId = pathname.split("/")[3];
       return Promise.resolve(
         Response.json({
           data: {
@@ -281,7 +289,11 @@ beforeEach(() => {
           documentKind: resultDocumentKind,
           fields: [{ label: "Name", options: [], tag: "name", type: "text" }],
           spreadsheetContract: null,
-          submission: { id: "submission", responseId },
+          submission: {
+            id: submissionId,
+            responseId,
+            userEmail: "other@example.test",
+          },
         })
       );
     }
@@ -1176,6 +1188,16 @@ describe("VIEWER existing results access", () => {
     expect(
       await screen.findByRole("heading", { name: "Other owner draft" })
     ).toBeVisible();
+    expect(router.state.location.pathname).toBe(path);
+  });
+
+  it("lets VIEWER open a submission's detail page under the allowed results path", async () => {
+    const path = `/admin/results/${responseId}/submissions/${submissionUuid}`;
+    const router = await mount(path);
+    expect(
+      await screen.findByRole("heading", { name: "Submission detail" })
+    ).toBeVisible();
+    expect(screen.getByText("other@example.test")).toBeVisible();
     expect(router.state.location.pathname).toBe(path);
   });
 
