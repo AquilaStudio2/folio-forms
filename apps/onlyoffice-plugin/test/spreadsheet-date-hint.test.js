@@ -63,6 +63,7 @@ test("native date hints follow blank scalar, merged and visible table cells with
     visibleRange: range(0, 0, 4, 12),
   });
   let editing = false;
+  const cellEditor = { options: { bbox: range(1, 8) } };
   let drawFrame;
   let editChanged;
   let pagehide;
@@ -74,7 +75,7 @@ test("native date hints follow blank scalar, merged and visible table cells with
     asc_unregisterCallback: () => {
       editChanged = null;
     },
-    wb: { canvas, getWorksheet: () => view },
+    wb: { canvas, cellEditor, getWorksheet: () => view },
   };
   const origin = "http://localhost:8080";
   const host = {
@@ -130,10 +131,19 @@ test("native date hints follow blank scalar, merged and visible table cells with
   ]);
   expect(checked).not.toContain("13:1");
 
+  const [scalar, merged, table] = positions();
   editing = true;
   editChanged();
   flush();
-  expect(positions()).toEqual([]);
+  expect(positions()).toEqual([scalar, merged]);
+  cellEditor.options.bbox = merge;
+  editChanged();
+  flush();
+  expect(positions()).toEqual([scalar, table]);
+  cellEditor.options.bbox = range(3, 8);
+  editChanged();
+  flush();
+  expect(positions()).toEqual([scalar, merged, table]);
   values.set("8:1", 46_634);
   editing = false;
   editChanged();

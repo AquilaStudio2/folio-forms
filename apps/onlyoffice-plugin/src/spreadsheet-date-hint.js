@@ -56,13 +56,17 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
   });
   canvas.after(layer);
 
+  const editedRange = () =>
+    editor.asc_getCellEditMode() ? book.cellEditor.options?.bbox : null;
+
   const render = () => {
     const view = book.getWorksheet();
-    if (!view?.visibleRange || editor.asc_getCellEditMode()) {
+    if (!view?.visibleRange) {
       layer.replaceChildren();
       return;
     }
     const { model, topLeftFrozenCell, visibleRange } = view;
+    const editing = editedRange();
     const frozenCol = topLeftFrozenCell?.getCol0() ?? 0;
     const frozenRow = topLeftFrozenCell?.getRow0() ?? 0;
     const namedRange = (anchor) => {
@@ -76,6 +80,7 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
     const protectedSheet = model.getSheetProtection();
     const addHint = (col, row) => {
       if (
+        (editing?.c1 === col && editing.r1 === row) ||
         !visible(col, frozenCol, visibleRange.c1, visibleRange.c2) ||
         !visible(row, frozenRow, visibleRange.r1, visibleRange.r2) ||
         (protectedSheet && model.getLockedCell(col, row))
@@ -162,8 +167,6 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
   let frame;
   const schedule = () => {
     if (frame === undefined) {
-      // The grid can scroll before the next animation frame paints new hints.
-      layer.replaceChildren();
       frame = host.requestAnimationFrame(() => {
         frame = undefined;
         render();
@@ -176,6 +179,8 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
   prototype._drawCellsAndBorders = function _drawCellsAndBorders(...args) {
     const result = draw.apply(this, args);
     if (!args[0] && book.getWorksheet() === this) {
+      // The grid can scroll before the next animation frame paints new hints.
+      layer.replaceChildren();
       schedule();
     }
     return result;

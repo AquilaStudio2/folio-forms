@@ -13,9 +13,11 @@ const fragment = (text) => ({
 });
 const setup = (date1904 = false) => {
   let stored = null;
+  let paintedFormat = "dd/mm/yyyy";
   let warning;
   const bbox = { c1: 1, isEqual: (box) => box === bbox, r1: 0 };
   const cell = {
+    format: "dd/mm/yyyy",
     getNumberValue: () => stored,
     getType: () => 0,
     setNumFormat(value) {
@@ -36,9 +38,21 @@ const setup = (date1904 = false) => {
   };
   const sheet = Object.assign(
     Object.create({
-      _saveCellValueAfterEdit(_cell, fragments) {
+      _saveCellValueAfterEdit(
+        _cell,
+        fragments,
+        _flags,
+        _isNotHistory,
+        lockDraw
+      ) {
         stored = Number(fragments[0].text);
+        this.draw(lockDraw);
         return true;
+      },
+      draw(locked) {
+        if (!locked) {
+          paintedFormat = cell.format;
+        }
       },
     }),
     { model }
@@ -79,6 +93,7 @@ const setup = (date1904 = false) => {
     cell,
     enter: (value) => open().saveValueCallback([fragment(value)], {}),
     open,
+    paintedFormat: () => paintedFormat,
     stored: () => stored,
     warning: () => warning,
   };
@@ -92,6 +107,7 @@ test.each([false, true])(
     expect(h.stored()).toBe(date1904 ? 44_902 : 46_364);
     expect(h.open().fragments[0].text).toBe("08/12/2569");
     expect(h.cell.format).toContain('dd/mm/"2569"');
+    expect(h.paintedFormat()).toContain('dd/mm/"2569"');
     for (const raw of [
       "8/12/2569",
       "8 ธ.ค. 69",
@@ -111,5 +127,6 @@ test.each([false, true])(
     }
     expect(h.enter("29/02/2567")).toBe(true);
     expect(h.open().fragments[0].text).toBe("29/02/2567");
+    expect(h.paintedFormat()).toContain('dd/mm/"2567"');
   }
 );

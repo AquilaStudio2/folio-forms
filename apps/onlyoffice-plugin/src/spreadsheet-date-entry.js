@@ -22,19 +22,23 @@ export const installDateEntry = (host, matchesDate) => {
   prototype._saveCellValueAfterEdit = function _saveCellValueAfterEdit(
     range,
     fragments,
-    ...args
+    flags,
+    isNotHistory,
+    lockDraw
   ) {
     const format = pending.get(fragments);
     if (!format) {
-      return store.call(this, range, fragments, ...args);
+      return store.call(this, range, fragments, flags, isNotHistory, lockDraw);
     }
     const { History } = host.AscCommon;
     History.Create_NewPoint();
     History.StartTransaction();
     try {
-      const ok = store.call(this, range, fragments, ...args);
+      // Defer the native paint so its text cache sees the Buddhist year format.
+      const ok = store.call(this, range, fragments, flags, isNotHistory, true);
       if (ok) {
         range.setNumFormat(format);
+        this.draw(lockDraw);
       }
       return ok;
     } finally {
