@@ -213,6 +213,46 @@ it("shows reporting columns for DOCX and Excel with a dash for each unavailable 
   ).toHaveLength(2);
 });
 
+it.each(["admin", "viewer"] satisfies Role[])(
+  "shows submission Edit and Delete controls to admin only, not viewer (%s)",
+  async (role) => {
+    sessionRole = role;
+    listResponse = () =>
+      Response.json(
+        resultsPayload([
+          {
+            ...result(),
+            submissions: [
+              {
+                createdAt: "2026-10-15T00:00:00.000Z",
+                id: "22222222-2222-4222-8222-222222222222",
+                latestCorrectionNumber: null,
+              },
+            ],
+          },
+        ])
+      );
+    await mount();
+    await userEvent.click(screen.getByText(/ประวัติการส่ง/u));
+    expect(screen.getByRole("link", { exact: true, name: "ดู" })).toBeVisible();
+    if (role === "admin") {
+      expect(
+        screen.getByRole("link", { exact: true, name: "แก้ไข" })
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { exact: true, name: "ลบ" })
+      ).toBeVisible();
+    } else {
+      expect(
+        screen.queryByRole("link", { exact: true, name: "แก้ไข" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { exact: true, name: "ลบ" })
+      ).not.toBeInTheDocument();
+    }
+  }
+);
+
 it("shows nonstandard Tag values, including zero and false, without changing filter choices", async () => {
   listResponse = () =>
     Response.json(

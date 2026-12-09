@@ -95,8 +95,9 @@ const AdminCorrectionRoute = () => {
       result.publicId
     ) {
       void navigate({
-        params: { formId: result.publicId, submissionId },
-        to: "/admin/forms/$formId/submissions/$submissionId",
+        params: { responseId, submissionId },
+        search: { form: undefined },
+        to: "/admin/results/$responseId/submissions/$submissionId",
       });
       return;
     }
