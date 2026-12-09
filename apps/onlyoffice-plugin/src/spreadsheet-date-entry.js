@@ -17,6 +17,33 @@ export const installDateEntry = (host, matchesDate) => {
   const { open: nativeOpen } = editor;
   const pending = new WeakMap();
   const prototype = Object.getPrototypeOf(book.getWorksheet());
+  const selectionInfo = prototype._getSelectionInfoCell;
+  const dateText = (sheet, { c1, r1 }) => {
+    const range = sheet.model.getRange3(r1, c1, r1, c1);
+    if (
+      range.getType() !== host.AscCommon.CellValueType.Number ||
+      range.isFormula()
+    ) {
+      return null;
+    }
+    try {
+      return spreadsheetBuddhistDate(
+        range.getNumberValue(),
+        host.AscCommon.bDate1904
+      );
+    } catch {
+      // Keep invalid historical content visible for the owner to repair.
+      return null;
+    }
+  };
+  prototype._getSelectionInfoCell = function _getSelectionInfoCell() {
+    const info = selectionInfo.call(this);
+    const active = this.getActiveCell();
+    if (info.text && matchesDate(this, active)) {
+      info.text = dateText(this, active) ?? info.text;
+    }
+    return info;
+  };
   const store = prototype._saveCellValueAfterEdit;
   // The SDK checks validation after coercion and stores inside its own edit transaction.
   prototype._saveCellValueAfterEdit = function _saveCellValueAfterEdit(
@@ -52,22 +79,11 @@ export const installDateEntry = (host, matchesDate) => {
     const sheet = book.getWorksheet();
     const { bbox } = options;
     const date = matchesDate(sheet, bbox);
-    const { c1, r1 } = bbox;
     const date1904 = host.AscCommon.bDate1904;
-    const range = date && sheet.model.getRange3(r1, c1, r1, c1);
     const existing =
-      range && range.getType() === host.AscCommon.CellValueType.Number
-        ? range.getNumberValue()
-        : null;
-    if (existing !== null && options.fragments.length) {
-      try {
-        options.fragments = singleFragment(
-          options.fragments,
-          spreadsheetBuddhistDate(existing, date1904)
-        );
-      } catch {
-        // Keep invalid historical content visible for the owner to repair.
-      }
+      date && options.fragments.length ? dateText(sheet, bbox) : null;
+    if (existing !== null) {
+      options.fragments = singleFragment(options.fragments, existing);
     }
     const save = options.saveValueCallback;
     options.saveValueCallback = (fragments, flags, done) => {
@@ -97,7 +113,8 @@ export const installDateEntry = (host, matchesDate) => {
         }
       }
       const errors = host.Asc.c_oAscError;
-      const rule = (date && sheet.model.getDataValidation(c1, r1)) || notice;
+      const rule =
+        (date && sheet.model.getDataValidation(bbox.c1, bbox.r1)) || notice;
       sheet.model.workbook.handlers.trigger(
         "asc_onError",
         errors.ID.DataValidate,
@@ -111,6 +128,7 @@ export const installDateEntry = (host, matchesDate) => {
   };
   return () => {
     editor.open = nativeOpen;
+    prototype._getSelectionInfoCell = selectionInfo;
     prototype._saveCellValueAfterEdit = store;
   };
 };

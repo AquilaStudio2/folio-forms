@@ -16,7 +16,7 @@ const element = () => ({
 });
 const range = (c1, r1, c2 = c1, r2 = r1) => ({ c1, c2, r1, r2 });
 
-test("native date hints follow blank scalar, merged and visible table cells without intercepting entry", () => {
+test("native date hints follow blank scalar, merged and visible table cells without intercepting entry", async () => {
   let layer;
   const canvas = {
     after(value) {
@@ -64,7 +64,6 @@ test("native date hints follow blank scalar, merged and visible table cells with
   });
   let editing = false;
   const cellEditor = { options: { bbox: range(1, 8) } };
-  let drawFrame;
   let editChanged;
   let pagehide;
   const editor = {
@@ -86,19 +85,8 @@ test("native date hints follow blank scalar, merged and visible table cells with
     addEventListener: (_, listener) => {
       pagehide = listener;
     },
-    cancelAnimationFrame: () => {
-      drawFrame = null;
-    },
     location: { origin },
-    requestAnimationFrame: (draw) => {
-      drawFrame = draw;
-      return 1;
-    },
-  };
-  const flush = () => {
-    const run = drawFrame;
-    drawFrame = null;
-    run();
+    queueMicrotask,
   };
   const positions = () =>
     layer.children.map((child) => [
@@ -121,7 +109,7 @@ test("native date hints follow blank scalar, merged and visible table cells with
       },
     }
   );
-  flush();
+  await Promise.resolve();
   expect(layer.style.pointerEvents).toBe("none");
   expect(layer["aria-hidden"]).toBe("true");
   expect(positions()).toEqual([
@@ -134,28 +122,27 @@ test("native date hints follow blank scalar, merged and visible table cells with
   const [scalar, merged, table] = positions();
   editing = true;
   editChanged();
-  flush();
+  await Promise.resolve();
   expect(positions()).toEqual([scalar, merged]);
   cellEditor.options.bbox = merge;
   editChanged();
-  flush();
+  await Promise.resolve();
   expect(positions()).toEqual([scalar, table]);
   cellEditor.options.bbox = range(3, 8);
   editChanged();
-  flush();
+  await Promise.resolve();
   expect(positions()).toEqual([scalar, merged, table]);
   values.set("8:1", 46_634);
   editing = false;
   editChanged();
-  flush();
+  await Promise.resolve();
   expect(positions()).toHaveLength(2);
 
   names.body = range(0, 13, 2, 40);
   view.visibleRange = range(0, 13, 4, 13);
   view._drawCellsAndBorders();
-  // The sheet has scrolled; the previous frame's hints must no longer be visible.
-  expect(positions()).toEqual([]);
-  flush();
+  expect(positions()).toEqual([scalar, merged]);
+  await Promise.resolve();
   expect(positions()).toEqual([["dd/mm/yyyy", "102px", "280px", "69px"]]);
   pagehide();
   expect(layer.removed).toBe(true);

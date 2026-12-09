@@ -164,12 +164,16 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
     layer.replaceChildren(...hints);
   };
 
-  let frame;
+  let pending = false;
   const schedule = () => {
-    if (frame === undefined) {
-      frame = host.requestAnimationFrame(() => {
-        frame = undefined;
-        render();
+    if (!pending) {
+      pending = true;
+      // Replace the whole layer after grid updates, before the browser paints.
+      host.queueMicrotask(() => {
+        if (pending) {
+          pending = false;
+          render();
+        }
       });
     }
   };
@@ -179,8 +183,6 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
   prototype._drawCellsAndBorders = function _drawCellsAndBorders(...args) {
     const result = draw.apply(this, args);
     if (!args[0] && book.getWorksheet() === this) {
-      // The grid can scroll before the next animation frame paints new hints.
-      layer.replaceChildren();
       schedule();
     }
     return result;
@@ -192,7 +194,7 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
     () => {
       prototype._drawCellsAndBorders = draw;
       editor.asc_unregisterCallback("asc_onEditCell", schedule);
-      host.cancelAnimationFrame(frame);
+      pending = false;
       layer.remove();
       host[installed] = false;
     },

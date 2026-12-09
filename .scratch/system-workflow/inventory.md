@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `d7d9b4ce33b5a7d5a09d930bfd119055259e8252`
+Commit: `a4dec0561f66083b7adf4aab0df01051c557a281`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -12,16 +12,14 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | --- | --- |
 | `__root` | `apps/web/src/routes/__root.tsx:1` |
 | `/admin/audit` | `apps/web/src/routes/admin/audit.tsx:330` |
-| `/admin/forms/$formId/` | `apps/web/src/routes/admin/forms/$formId/index.tsx:1081` |
-| `/admin/forms/$formId/submissions/$submissionId` | `apps/web/src/routes/admin/forms/$formId/submissions/$submissionId.tsx:278` |
-| `/admin/forms/$formId/submissions/` | `apps/web/src/routes/admin/forms/$formId/submissions/index.tsx:305` |
-| `/admin/forms/$formId/submissions` | `apps/web/src/routes/admin/forms/$formId/submissions.tsx:6` |
+| `/admin/forms/$formId/` | `apps/web/src/routes/admin/forms/$formId/index.tsx:1061` |
 | `/admin/forms/$formId` | `apps/web/src/routes/admin/forms/$formId.tsx:6` |
 | `/admin/forms/new` | `apps/web/src/routes/admin/forms/new.tsx:367` |
 | `/admin/` | `apps/web/src/routes/admin/index.tsx:5` |
-| `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:322` |
+| `/admin/results/$responseId/correction` | `apps/web/src/routes/admin/results/$responseId/correction.tsx:323` |
 | `/admin/results/$responseId/` | `apps/web/src/routes/admin/results/$responseId/index.tsx:629` |
-| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:500` |
+| `/admin/results/$responseId/submissions/$submissionId` | `apps/web/src/routes/admin/results/$responseId/submissions/$submissionId.tsx:279` |
+| `/admin/results/` | `apps/web/src/routes/admin/results/index.tsx:675` |
 | `/admin/results` | `apps/web/src/routes/admin/results.tsx:5` |
 | `/admin/storage-templates` | `apps/web/src/routes/admin/storage-templates.tsx:478` |
 | `/admin/users` | `apps/web/src/routes/admin/users.tsx:749` |

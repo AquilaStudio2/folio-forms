@@ -1,6 +1,6 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
-ทบทวนการแสดงปี พ.ศ. และคำใบ้ขณะกรอกวันที่ในเซลล์ Excel วันที่ 9 ธันวาคม 2026 ฐาน `d7d9b4c`: ดู §06
+ทบทวนปี พ.ศ. ในเซลล์และแถบสูตร รวมถึงคำใบ้เมื่อเปลี่ยนเซลล์ วันที่ 9 ธันวาคม 2026 ฐาน `6e61d57`: ดู §06
 
 ทบทวนการเก็บข้อความและเลขลำดับในตาราง Excel วันที่ 9 ธันวาคม 2026 ฐาน `0b2e2a5`: ดูการบันทึกใน §06 และการเพิ่มหรือลบแถวใน §08
 
@@ -162,10 +162,9 @@ Admin กรอกแบบฟอร์มในฐานะเจ้าขอ�
 | `/dashboard`, User และ Admin ที่เปิดเข้ามา | แสดงสถานะล่าสุดของ Response ที่ตนเป็นเจ้าของ | ร่างเปิดกรอกต่อ ผล submitted เปิดใบรับ ผู้ที่เคยส่งเปิดประวัติทั้งหมดได้ รวมเมื่อกลับมาเป็นร่าง มีปุ่มทิ้งร่างตามภาพ 10 |
 | `/admin`, Admin | ค้นหา แบ่งหน้า กรองชนิดไฟล์และสถานะ ดูจำนวนร่างและ Submission | สร้างฟอร์ม เปิดรายละเอียด หรือลบร่างที่ยังไม่เคยเผยแพร่และไม่มี Response |
 | `/admin/forms/new`, Admin | เลือก DOCX หรือ XLSX และใส่ชื่อกับคำอธิบาย | DOCX เริ่มเปล่าหรืออัปโหลดได้ XLSX เริ่มจาก workbook เปล่า สร้างแล้วไปหน้า editor |
-| `/admin/forms/:formId`, Admin | ออกแบบต้นแบบ ตั้งค่าฟิลด์ บันทึก เผยแพร่ คัดลอกลิงก์ | มีรายการตั้งค่า Excel ที่ค้าง และคำเตือนก่อนออกเมื่อยังมีงานไม่บันทึก หลังเผยแพร่เปลี่ยนชื่อและคำอธิบายได้ มีลิงก์ประวัติการส่งของทุกคน เปลี่ยนโครงสร้างด้วย Duplicate เป็น Form ใหม่ เก็บถาวรหรือเปิดกลับได้ |
-| `/admin/forms/:formId/submissions`, Admin | ดู Submission ทุกครั้งของฟอร์มนั้น | เปิดรายละเอียด แก้ด้วย Correction หรือลบเฉพาะ `submissionId` ที่เลือก ประวัตินี้แยกจากสถานะปัจจุบันของ Response |
-| `/admin/forms/:formId/submissions/:submissionId`, Admin | อ่านข้อมูลและประวัติ Correction ของ Submission ที่เลือก | สลับ revision และดาวน์โหลด DOCX หรือ XLSX ตามชนิดฟอร์ม รวม PDF |
-| `/admin/results`, Admin และ Viewer | ค้นหาสถานะปัจจุบันของ Response ทั้งระบบ | กรอง Form, ผู้ใช้, จังหวัด, เดือน, ปีงบประมาณ, สถานะ, Correction และช่วงเวลา แล้วเปิดรายละเอียด ไม่มีส่วนติดตามไฟล์แนบ ECM |
+| `/admin/forms/:formId`, Admin | ออกแบบต้นแบบ ตั้งค่าฟิลด์ บันทึก เผยแพร่ คัดลอกลิงก์ | มีรายการตั้งค่า Excel ที่ค้าง และคำเตือนก่อนออกเมื่อยังมีงานไม่บันทึก หลังเผยแพร่เปลี่ยนชื่อและคำอธิบายได้ เปลี่ยนโครงสร้างด้วย Duplicate เป็น Form ใหม่ เก็บถาวรหรือเปิดกลับได้ |
+| `/admin/results`, Admin และ Viewer | ค้นหาสถานะปัจจุบันของ Response ทั้งระบบและเปิดประวัติการส่ง | กรอง Form, ผู้ใช้, จังหวัด, เดือน, ปีงบประมาณ, สถานะ, Correction และช่วงเวลา เปิดรายละเอียด Submission แต่ละครั้งได้ เฉพาะ Admin แก้หรือลบรายการที่เลือก ไม่มีส่วนติดตามไฟล์แนบ ECM |
+| `/admin/results/:responseId/submissions/:submissionId`, Admin และ Viewer | อ่านข้อมูลและประวัติ Correction ของ Submission ที่เลือก | สลับ revision และดาวน์โหลด DOCX หรือ XLSX ตามชนิดฟอร์ม รวม PDF |
 | `/admin/results/:responseId`, Admin และ Viewer | อ่านร่างที่บันทึก หรือ Submission ล่าสุดพร้อม Correction | Admin ดาวน์โหลดสำเนา Draft ที่บันทึกแล้วเป็น Excel หรือ DOCX ตามชนิดฟอร์มได้ ทั้งสองบทบาทยังดาวน์โหลด Excel/DOCX และ PDF ของ Submission ตาม revision ที่เลือกได้ ปุ่มอยู่ด้านขวาของแถว Document / Fields |
 | `/admin/results/:responseId/correction`, Admin | แก้ Submission ที่เลือกผ่าน editor แยก | กรอกเหตุผลแล้วบันทึก Correction ใหม่; กลับรายละเอียดเมื่อไม่มี pending File/removal ใหม่ หากมีให้คง editor และเตือนก่อน explicit discard ไม่บันทึกซ้ำด้วย workspace เดิม |
 | `/admin/users`, Admin | ค้นหาและจัดการบัญชี กับคำขอเชื่อมบัญชี PDMS | สร้างบัญชี เปลี่ยนอีเมล บทบาท เปิดปิดบัญชี reset รหัส ลบบัญชีหลังลบ Responses แล้ว และอนุมัติหรือปฏิเสธการเชื่อม |
@@ -193,7 +192,7 @@ Viewer ถูก UI จำกัดไว้ที่ `/admin/results` และ
 
 `formId` ใน URL ฝั่ง Admin เป็นชื่อ parameter ที่ใช้เก็บ `Form.publicId` ไม่ใช่ primary key ของ Form ส่วน `responseId` กับ `submissionId` เป็นคนละ entity และใช้แทนกันไม่ได้
 
-layout ที่ไม่มีหน้าต่างใหม่ของตนเองคือ `__root`, `/admin`, `/admin/forms/$formId`, `/admin/forms/$formId/submissions` และ `/admin/results` เส้นทางที่ลงท้าย `/` ใน source เป็น index page ของ layout
+layout ที่ไม่มีหน้าต่างใหม่ของตนเองคือ `__root`, `/admin`, `/admin/forms/$formId` และ `/admin/results` เส้นทางที่ลงท้าย `/` ใน source เป็น index page ของ layout
 
 อ้างอิง [inventory หน้าเว็บ](inventory.md#pages-and-route-layouts), [หน้าเริ่มต้น](../../apps/web/src/routes/index.tsx#L5) และ [ขอบเขต Viewer](../../apps/web/src/lib/api.ts#L425)
 
@@ -280,6 +279,8 @@ Prefill ของร่างเดิมเป็น snapshot ตอนเร�
 ช่องวันที่ว่างที่กรอกได้จะแสดง `dd/mm/yyyy` จาง ๆ ในเซลล์ Excel ทั้งช่องเดี่ยวและคอลัมน์ตาราง การเลือกเซลล์ไม่ซ่อนคำใบ้ เมื่อเริ่มพิมพ์ คำใบ้จะหายเฉพาะช่องที่กำลังแก้ ช่องวันที่ว่างอื่นยังแสดงตามเดิม หากยกเลิกแล้วช่องยังว่าง คำใบ้จะกลับมา เมื่อเลื่อนชีต คำใบ้ที่ตำแหน่งเดิมจะหายไปก่อนแสดงที่เซลล์วันที่ซึ่งยังมองเห็น ข้อความนี้เป็นคำแนะนำบนหน้าจอ ไม่ใช่คำตอบ ไม่บังวันที่หรือข้อความเดิมที่ต้องแก้ และไม่ติดไปในไฟล์ที่บันทึกหรือดาวน์โหลด
 
 ใน ONLYOFFICE รุ่น 9.4 ช่อง Boolean แสดง TRUE/FALSE และช่องวันที่ไม่มีปฏิทินในเซลล์ กรอกวันที่ที่มีอยู่จริงเป็น `dd/mm/yyyy` โดยใช้ปี พ.ศ. เช่น `08/12/2569` ระบบตรวจข้อความก่อน Excel จะแปลงค่าเอง แล้วเก็บเป็นวันที่ของ Excel เมื่อกด Enter, Tab หรือคลิกออกจากช่อง วันที่ในเซลล์จะแสดงปี พ.ศ. ทันทีโดยไม่ต้องบันทึกแล้วเปิดใหม่ การวางข้อความทีละช่องใช้กฎเดียวกัน ไม่รับการวางหลายช่องทับช่องวันที่ Server ตรวจค่ากับชนิดที่ Admin ตั้งไว้ก่อนบันทึกและแจ้งพิกัดเมื่อค่าผิด Draft เก่าเปิดแก้ได้โดยไม่ปลดล็อกทั้งชีต การอ่านประวัติไม่เขียนทับคำตอบเดิม
+
+เมื่อเลือกช่องวันที่ที่กรอกแล้ว แถบสูตรแสดง `dd/mm/yyyy` เป็นปี พ.ศ. เช่นเดียวกับตอนเปิดแก้วันที่ การเปลี่ยนเซลล์ไม่ทำให้คำใบ้ของช่องวันที่ว่างอื่นกะพริบหายไปทั้งชุด
 
 ช่องข้อความรับเลขได้ เช่น `237` ระบบบันทึกเป็นข้อความ `237` ทั้งใน XLSX และข้อมูลคำตอบ ไม่เติมเครื่องหมายคำพูดลงในเซลล์ Draft ที่มีเลขเก็บอยู่ก่อนแล้วจึงไม่เตือนเพียงเพราะเป็นตัวเลข การเปิดอ่านไม่แก้ไฟล์เดิม การบันทึกครั้งถัดไปที่สำเร็จจึงแปลงชนิด ค่าเดิมที่เก็บเป็นข้อความ เช่น `0012` ยังคงเดิม กฎของช่อง Number, Date, Dropdown และ Boolean ไม่เปลี่ยน
 
@@ -852,7 +853,7 @@ XLSX Correction เปิดปุ่ม PoC ที่ตรวจ binding/mappi
 | การบันทึกจริงและ callback | plugin `operations.js`, `bridge.js`, web `components/onlyoffice-editor.tsx` | `operations/create.ts`, `force-save.ts`, `callback.ts`, `template-completion.ts`, `response-completion.ts` |
 | Dashboard และ discard ร่าง | `routes/dashboard.tsx`, หน้า fill | `routes/responses.ts`, `responses/deletion.ts` ต้องพิจารณาประวัติ Submission ที่อยู่ใต้ Response ด้วย |
 | Results, filters, ปุ่มดาวน์โหลดตาม revision และ Correction | `routes/admin/results/`, `components/submission-result-viewer.tsx`, `lib/api.ts` | `routes/results.ts`, `routes/submissions.ts`, `responses/query.ts`, `responses/result-filters.ts`, `packages/results-filters/`, `responses/editor.ts` |
-| Receipt, export และประวัติรายฟอร์ม | `routes/receipt/$submissionId.tsx`, `routes/admin/forms/$formId/submissions/` | `routes/submissions.ts`, `routes/form-authoring.ts`, `responses/query.ts`, `onlyoffice.ts` |
+| Receipt, export และประวัติการส่ง | `routes/receipt/$submissionId.tsx`, `routes/admin/results/$responseId/submissions/$submissionId.tsx` | `routes/submissions.ts`, `routes/form-authoring.ts`, `responses/query.ts`, `onlyoffice.ts` |
 | Users และ pending account links | `routes/admin/users.tsx`, `features/admin-users/` | `routes/accounts.ts`, `accounts/mutations.ts`, `accounts/review.ts` |
 | Audit | `routes/admin/audit.tsx` | `routes/audit.ts`, `audit/events.ts`, `audit/query.ts` |
 | Prefill handoff | `routes/handoff.tsx`, หน้า fill | `routes/prefill.ts`, `prefill/` |

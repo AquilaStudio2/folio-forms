@@ -20,6 +20,7 @@ const setup = (date1904 = false) => {
     format: "dd/mm/yyyy",
     getNumberValue: () => stored,
     getType: () => 0,
+    isFormula: () => false,
     setNumFormat(value) {
       this.format = value;
     },
@@ -38,6 +39,9 @@ const setup = (date1904 = false) => {
   };
   const sheet = Object.assign(
     Object.create({
+      _getSelectionInfoCell() {
+        return { text: "12/8/2026" };
+      },
       _saveCellValueAfterEdit(
         _cell,
         fragments,
@@ -55,7 +59,7 @@ const setup = (date1904 = false) => {
         }
       },
     }),
-    { model }
+    { getActiveCell: () => bbox, model }
   );
   const cellEditor = {
     open(options) {
@@ -94,6 +98,7 @@ const setup = (date1904 = false) => {
     enter: (value) => open().saveValueCallback([fragment(value)], {}),
     open,
     paintedFormat: () => paintedFormat,
+    selectionText: () => sheet._getSelectionInfoCell().text,
     stored: () => stored,
     warning: () => warning,
   };
@@ -107,6 +112,7 @@ test.each([false, true])(
     expect(h.stored()).toBe(date1904 ? 44_902 : 46_364);
     expect(h.open().fragments[0].text).toBe("08/12/2569");
     expect(h.cell.format).toContain('dd/mm/"2569"');
+    expect(h.selectionText()).toBe("08/12/2569");
     expect(h.paintedFormat()).toContain('dd/mm/"2569"');
     for (const raw of [
       "8/12/2569",

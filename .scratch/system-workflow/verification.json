@@ -1,13 +1,13 @@
 {
-  "source_commit": "d7d9b4ce33b5a7d5a09d930bfd119055259e8252",
-  "source_fingerprint": "524118dc2c6c4e0f32ec7813e7a069b0fb5a57878cdc9f6976693db1507d1591",
+  "source_commit": "a4dec0561f66083b7adf4aab0df01051c557a281",
+  "source_fingerprint": "56448c7965845bb7b91eaa4fc889b823c248fb8b4daa2cb76a256569e931289e",
   "diagram_count": 22,
-  "web_route_declarations": 25,
+  "web_route_declarations": 23,
   "api_route_declarations": 106,
   "prisma_models": 35,
   "status_groups": 5,
   "status_values": 19,
   "svg_xml_parse": "passed",
-  "html_sha256": "1afb72361a4dfabbaf7f480ac70c7b9754a3a3a33cbf5b50dc9062cea6d03692",
+  "html_sha256": "e4cc5fcc1f809e7f99dfc7dbcb04ae1df897da34d578a4da0feec3e732976efd",
   "scope": "Source inventory, diagram rendering, and generated artifacts. Inspect changed diagrams in a browser separately; no live login, PDMS, or data mutation was tested by this command."
 }
