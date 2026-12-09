@@ -4,6 +4,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 import {
   protectSpreadsheet,
+  protectSpreadsheetOpening,
   spreadsheetInputRanges,
   unprotectSpreadsheet,
   validateSpreadsheetEdits,
@@ -368,6 +369,25 @@ describe("spreadsheet input permissions and protected layout", () => {
     expect(readSpreadsheetWorkbook(protectedBytes).cells.get("A1")?.value).toBe(
       "Agency"
     );
+  });
+
+  test("opens editable Text as Excel Text format without changing locked values or Number", () => {
+    const { contract, previous } = setup();
+    const xml = workbookXml(
+      protectSpreadsheetOpening(previous, contract, new Set(["agency"]))
+    );
+    const styles =
+      descendants(xml.parse("xl/styles.xml"), "cellXfs")[0]?.children ?? [];
+    const styleAt = (address: string) =>
+      styles[Number(xml.cell(address).style ?? 0)];
+    expect(styleAt("C4")?.attributes).toMatchObject({
+      fontId: "1",
+      numFmtId: "49",
+    });
+    expect(styleAt("C5")?.attributes.numFmtId).toBe("49");
+    expect(styleAt("A4")?.attributes.numFmtId).toBe("0");
+    expect(styleAt("A1")?.attributes.numFmtId).toBe("0");
+    expect(xml.cell("D4").formula).toBe("A4*2");
   });
 
   test("reprotecting with a Prefill lock relocks every cell of its merged area", () => {

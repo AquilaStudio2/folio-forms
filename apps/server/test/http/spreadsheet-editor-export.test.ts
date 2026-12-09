@@ -220,6 +220,7 @@ test("owner Draft opening reports invalid saved XLSX cells and omits issues for 
       fixtureWorkbook({
         cells: [
           { address: "A1", formula: "1+1", value: 2 },
+          { address: "C4", value: 123 },
           { address: "D1", value: "not a date" },
         ],
       })

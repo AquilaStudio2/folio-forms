@@ -97,6 +97,20 @@ const projectionTargets = (contract: SpreadsheetContract) => {
   return { columns, fields, table };
 };
 
+const literalText = (value: Value, field: Target["field"]): Value =>
+  field.type === "text" && typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : value;
+
+const targetLocked = (
+  target: Target,
+  address: string,
+  locked: ReadonlySet<string>
+) =>
+  locked.has(target.field.id) ||
+  (target.scalarRow !== null && locked.has(target.field.key)) ||
+  locked.has(address);
+
 const validValue = (
   value: Value,
   field: Target["field"],
@@ -115,6 +129,9 @@ const validValue = (
     }
     case "dropdown":
     case "text": {
+      if (field.type === "text" && typeof value === "number") {
+        return Number.isFinite(value);
+      }
       return (
         typeof value === "string" &&
         value.length <= 32_767 &&
@@ -626,8 +643,11 @@ export const projectNativeSpreadsheet = (
       if (!occupied(value)) {
         value = null;
       }
-      const changed =
-        value !== (occupied(before?.value) ? before?.value : null);
+      const beforeValue = occupied(before?.value) ? before?.value : null;
+      const changed = value !== beforeValue;
+      if (!targetLocked(target, address, locked)) {
+        value = literalText(value, field);
+      }
       if (changed && field.type === "dropdown" && typeof value === "number") {
         // ONLYOFFICE may coerce a list selection like "1" to a numeric cell.
         value = String(value);
@@ -635,7 +655,7 @@ export const projectNativeSpreadsheet = (
       if (!validValue(value, field, previous.date1904, true)) {
         throw new Error("Invalid value");
       }
-      if (changed && value !== before?.value) {
+      if (value !== beforeValue) {
         changes.set(
           address,
           field.type === "date" && typeof value === "number"
@@ -647,7 +667,7 @@ export const projectNativeSpreadsheet = (
               }
             : { value }
         );
-        if (target.scalarRow === null) {
+        if (changed && target.scalarRow === null) {
           touchedRows.add(spreadsheetCellPosition(address).row);
         }
       }
@@ -705,10 +725,12 @@ export const projectTypedSpreadsheet = (
   if (
     edits.length === 0 &&
     !bindings.fields.some(
-      (field) => field.type === "boolean" && canEdit(field)
+      (field) =>
+        (field.type === "boolean" || field.type === "text") && canEdit(field)
     ) &&
     !bindings.table?.columns.some(
-      (field) => field.type === "boolean" && canEdit(field)
+      (field) =>
+        (field.type === "boolean" || field.type === "text") && canEdit(field)
     )
   ) {
     return bytes;
@@ -722,7 +744,7 @@ export const projectTypedSpreadsheet = (
   const issues: { address: string; fieldId: string }[] = [];
   const seen = new Set<string>();
   const touchedRows = new Set(attachmentRows?.cleared);
-  for (const { fieldId, rowIndex, value } of edits) {
+  for (const { fieldId, rowIndex, value: input } of edits) {
     const target = fields.get(fieldId);
     if (!target || !canEdit(target.field)) {
       throw new Error(`Field is not editable: ${fieldId}`);
@@ -745,9 +767,7 @@ export const projectTypedSpreadsheet = (
     }
     const address = cellAddress(target.column, row);
     if (
-      locked?.has(fieldId) ||
-      (target.scalarRow !== null && locked.has(target.field.key)) ||
-      locked?.has(address) ||
+      targetLocked(target, address, locked) ||
       typeof workbook.cells.get(address)?.formula === "string" ||
       seen.has(address)
     ) {
@@ -755,6 +775,7 @@ export const projectTypedSpreadsheet = (
         `Cell is locked, formula-backed, or duplicated: ${address}`
       );
     }
+    const value = literalText(input, target.field);
     seen.add(address);
     try {
       if (!validValue(value, target.field, workbook.date1904, false)) {
@@ -778,6 +799,33 @@ export const projectTypedSpreadsheet = (
       changes.size ? writeCells(workbook, changes) : bytes
     );
   }
+  const normalize = (target: Target, address: string) => {
+    const cell = workbook.cells.get(address);
+    if (
+      target.field.type === "text" &&
+      canEdit(target.field) &&
+      !targetLocked(target, address, locked) &&
+      cell?.formula === null &&
+      cell.type !== "e" &&
+      typeof cell.value === "number" &&
+      !changes.has(address)
+    ) {
+      changes.set(address, { value: literalText(cell.value, target.field) });
+    }
+  };
+  for (const target of fields.values()) {
+    if (target.scalarRow !== null) {
+      normalize(target, cellAddress(target.column, target.scalarRow));
+    }
+  }
+  if (table) {
+    for (const cell of workbook.cells.values()) {
+      const target = targets.columns.get(cell.column);
+      if (target && cell.row >= table.firstRow && cell.row <= table.lastRow) {
+        normalize(target, cell.address);
+      }
+    }
+  }
   seedUncheckedBooleans(
     workbook,
     targets,
@@ -800,7 +848,8 @@ export const typedSpreadsheetRoundtripMatches = (
   after: SpreadsheetWorkbook,
   contract: SpreadsheetContract,
   nextContract: SpreadsheetContract,
-  change?: { action: "insert" | "delete"; index: number }
+  change?: { action: "insert" | "delete"; index: number },
+  sequenceWrites?: ReadonlyMap<string, string>
 ): boolean => {
   const original = projectionTargets(contract);
   const next = projectionTargets(nextContract);
@@ -811,6 +860,16 @@ export const typedSpreadsheetRoundtripMatches = (
   const shift = change?.action === "delete" ? -1 : 1;
   if (before.date1904 !== after.date1904) {
     return false;
+  }
+  for (const [address, value] of sequenceWrites ?? []) {
+    const cell = after.cells.get(address);
+    if (
+      cell?.formula !== null ||
+      cell.value !== value ||
+      (cell.type !== "s" && cell.type !== "inlineStr" && cell.type !== "str")
+    ) {
+      return false;
+    }
   }
   for (const target of original.fields.values()) {
     if (!canEdit(target.field)) {
@@ -854,7 +913,11 @@ export const typedSpreadsheetRoundtripMatches = (
       continue;
     }
     const newRow = cell.row >= row ? cell.row + shift : cell.row;
-    if (!sameAnswer(cell, after.cells.get(cellAddress(cell.column, newRow)))) {
+    const address = cellAddress(cell.column, newRow);
+    if (
+      !sequenceWrites?.has(address) &&
+      !sameAnswer(cell, after.cells.get(address))
+    ) {
       return false;
     }
   }
@@ -873,7 +936,7 @@ export const typedSpreadsheetRoundtripMatches = (
       shift === 1 && cell.row === row
         ? undefined
         : before.cells.get(cellAddress(cell.column, oldRow));
-    if (!sameAnswer(oldCell, cell)) {
+    if (!sequenceWrites?.has(cell.address) && !sameAnswer(oldCell, cell)) {
       return false;
     }
   }

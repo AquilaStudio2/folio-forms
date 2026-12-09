@@ -5,6 +5,7 @@ import { spreadsheetBuddhistDate } from "../../src/documents/spreadsheets/calend
 import { decorateSpreadsheetCheckboxes } from "../../src/documents/spreadsheets/checkbox-export";
 import { extractTypedSpreadsheetAnswers } from "../../src/documents/spreadsheets/typed-answers";
 import {
+  projectNativeSpreadsheet,
   projectTypedSpreadsheet,
   restoreTypedSpreadsheetDateDisplay,
   typedSpreadsheetRoundtripMatches,
@@ -53,6 +54,42 @@ builder.CloseFile();`);
       }
     }
   }, 45_000);
+
+  test("reopens native numeric Text answers as exact literal strings after recalculation", async () => {
+    const bindings = fixtureBindings();
+    const base = fixtureWorkbook({
+      cells: [
+        { address: "A1", value: 123 },
+        { address: "A4", value: 5 },
+        { address: "C4", value: "00017" },
+        { address: "D4", formula: "A4*2", value: 0 },
+      ],
+    });
+    const before = readSpreadsheetWorkbook(base);
+    const contract = resolveSpreadsheetContract(bindings, before);
+    const native = readSpreadsheetWorkbook(
+      fixtureWorkbook({
+        cells: [
+          { address: "A1", value: 123 },
+          { address: "A4", value: 5 },
+          { address: "C4", value: "00017" },
+          { address: "C5", value: -2.5 },
+          { address: "D4", formula: "A4*2", value: 10 },
+        ],
+      })
+    );
+    const projected = projectNativeSpreadsheet(base, before, native, contract);
+    await runtime.write("text-projected.xlsx", projected);
+    await runtime.runJob("text-projected.xlsx", {});
+    const { cells } = readSpreadsheetWorkbook(
+      await runtime.read("canonical.xlsx")
+    );
+    expect(cells.get("A1")).toMatchObject({ formula: null, value: "123" });
+    expect(cells.get("C4")?.value).toBe("00017");
+    expect(cells.get("C5")).toMatchObject({ formula: null, value: "-2.5" });
+    expect(cells.get("A4")?.value).toBe(5);
+    expect(cells.get("D4")).toMatchObject({ formula: "A4*2", value: 10 });
+  });
 
   test("recalculates projected values after moving a physical data row", async () => {
     const bindings = fixtureBindings();

@@ -407,6 +407,176 @@ const matchesValidation = (
   );
 };
 
+const sheetTree = (book: SpreadsheetWorkbook) =>
+  spreadsheetXmlTree(templateArchiveText(book.archive, book.sheetPath));
+const validationPredecessors = {
+  autoFilter: true,
+  conditionalFormatting: true,
+  customSheetViews: true,
+  dataConsolidate: true,
+  mergeCells: true,
+  phoneticPr: true,
+  protectedRanges: true,
+  scenarios: true,
+  sheetCalcPr: true,
+  sheetData: true,
+  sheetProtection: true,
+  sortState: true,
+};
+const insertValidationGroup = (
+  sheet: SpreadsheetXmlNode,
+  rules: SpreadsheetXmlNode
+) => {
+  const index = sheet.children.findLastIndex(
+    (child) =>
+      typeof child !== "string" &&
+      Object.hasOwn(validationPredecessors, local(child))
+  );
+  sheet.children.splice(index + 1, 0, rules);
+};
+
+/** Repair row-shifted scalar dates and picture hints on a new editable copy only. */
+export const prepareCorrectionValidations = (
+  bytes: Uint8Array,
+  bindings: SpreadsheetBindings,
+  template: SpreadsheetWorkbook
+): Uint8Array => {
+  const workbook = readSpreadsheetWorkbook(bytes);
+  const contract = resolveSpreadsheetContract(bindings, workbook);
+  const sheet = sheetTree(workbook);
+  const current = worksheetValidations(sheet, workbook.sheet);
+  const published = worksheetValidations(sheetTree(template), template.sheet);
+  const fields = [...contract.fields, ...(contract.table?.columns ?? [])];
+  const obsolete = new Set<SpreadsheetXmlNode>();
+  let changed = false;
+  for (const field of contract.fields) {
+    if (
+      field.computed ||
+      field.source ||
+      !["date", "picture"].includes(field.type)
+    ) {
+      continue;
+    }
+    const base = template.names.get(field.anchor);
+    const target = contract.locations[field.anchor];
+    if (!base || !target || base.firstColumn !== target.firstColumn) {
+      continue;
+    }
+    const owned = (
+      { rule, ranges }: (typeof current)[number],
+      book: SpreadsheetWorkbook
+    ) => {
+      const [cell] = ranges;
+      return (
+        cell &&
+        ranges.length === 1 &&
+        cell.firstColumn === base.firstColumn &&
+        cell.lastColumn === cell.firstColumn &&
+        cell.lastRow === cell.firstRow &&
+        hasFolioAlert(rule, field) &&
+        matchesValidation(book, field, rule, cell) &&
+        (field.type !== "picture" ||
+          !rule.children.some(
+            (n) => typeof n !== "string" && local(n) !== "sqref"
+          )) &&
+        !fields.some((other) => other !== field && hasFolioAlert(rule, other))
+      );
+    };
+    const originals = published.filter(
+      (entry) =>
+        owned(entry, template) && entry.ranges[0]?.firstRow === base.firstRow
+    );
+    const [source] = originals;
+    if (!source || originals.length !== 1) {
+      continue;
+    }
+    const candidates = current.filter((entry) => owned(entry, workbook));
+    const correct = candidates.find(
+      (entry) => entry.ranges[0]?.firstRow === target.firstRow
+    );
+    const keep = correct ?? candidates[0];
+    const address = `${spreadsheetColumnName(target.firstColumn)}${target.firstRow + 1}`;
+    if (keep && !correct) {
+      const [ref] = spreadsheetXmlChildren(keep.rule, "sqref");
+      if (ref) {
+        ref.children = [address];
+      } else {
+        keep.rule.attributes.sqref = address;
+      }
+      changed = true;
+    } else if (
+      !keep &&
+      field.type === "picture" &&
+      !current.some(
+        ({ rule, ranges }) =>
+          hasFolioAlert(rule, field) &&
+          ranges.some((range) => spreadsheetRangesOverlap(range, target))
+      )
+    ) {
+      let [group] = spreadsheetXmlChildren(sheet, "dataValidations");
+      if (!group) {
+        group = spreadsheetXmlElement(sheet, "dataValidations");
+        insertValidationGroup(sheet, group);
+      }
+      group.children.push(
+        spreadsheetXmlElement(group, "dataValidation", {
+          ...Object.fromEntries(
+            Object.entries(source.rule.attributes).filter(
+              ([key]) => !key.includes(":")
+            )
+          ),
+          sqref: address,
+        })
+      );
+      changed = true;
+    }
+    for (const entry of candidates) {
+      if (entry !== keep) {
+        obsolete.add(entry.rule);
+      }
+    }
+  }
+  if (!changed && !obsolete.size) {
+    return bytes;
+  }
+  const prune = (node: SpreadsheetXmlNode): boolean => {
+    if (obsolete.has(node)) {
+      return false;
+    }
+    const name = local(node);
+    if (name === "sheetData") {
+      return true;
+    }
+    const priorLength = node.children.length;
+    node.children = node.children.filter(
+      (child) => typeof child === "string" || prune(child)
+    );
+    if (name === "dataValidations") {
+      const count = spreadsheetXmlChildren(node, "dataValidation").length;
+      node.attributes.count = String(count);
+      return count > 0 || priorLength === node.children.length;
+    }
+    return !(
+      (name === "ext" || name === "extLst") &&
+      priorLength !== node.children.length &&
+      !node.children.some((child) => typeof child !== "string")
+    );
+  };
+  prune(sheet);
+  workbook.archive[workbook.sheetPath] = strToU8(
+    serializeSpreadsheetXml(sheet)
+  );
+  if (
+    Object.values(workbook.archive).reduce(
+      (sum, part) => sum + part.byteLength,
+      0
+    ) > maxTemplateArchiveExpandedBytes
+  ) {
+    throw new Error("Correction exceeds the workbook resource budget");
+  }
+  return zipSync(workbook.archive, { level: 6 });
+};
+
 /** Change alert metadata only on the worksheet being served for editing. */
 export const refreshSpreadsheetValidationAlerts = (
   sheet: SpreadsheetXmlNode,
@@ -842,28 +1012,7 @@ export const applySpreadsheetValidation = (
   setPrefix(rules);
   rules.attributes.count = String(rules.children.length);
   if (rules.children.length) {
-    const after = new Set([
-      "sheetData",
-      "sheetCalcPr",
-      "sheetProtection",
-      "protectedRanges",
-      "scenarios",
-      "autoFilter",
-      "sortState",
-      "dataConsolidate",
-      "customSheetViews",
-      "mergeCells",
-      "phoneticPr",
-      "conditionalFormatting",
-    ]);
-    let insertion = 0;
-    for (let index = 0; index < sheet.children.length; index += 1) {
-      const node = sheet.children[index];
-      if (typeof node !== "string" && node && after.has(local(node))) {
-        insertion = index + 1;
-      }
-    }
-    sheet.children.splice(insertion, 0, rules);
+    insertValidationGroup(sheet, rules);
   }
   if (optionRow || previousHelper) {
     helperData.children = [...helperRows.entries()]

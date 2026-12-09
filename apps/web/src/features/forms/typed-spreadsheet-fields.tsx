@@ -163,6 +163,11 @@ const ThaiCalendar = ({
   );
 };
 
+const textInputError = (value: Value) =>
+  value === null || typeof value === "string" || Number.isFinite(value)
+    ? null
+    : "ค่าเดิมไม่ใช่ข้อความ กรุณากรอกข้อความที่ต้องการอีกครั้ง";
+
 export const typedSpreadsheetFieldError = (
   { type, options }: TypedSpreadsheetField,
   value: Value,
@@ -195,9 +200,7 @@ export const typedSpreadsheetFieldError = (
         : undefined;
     }
     default: {
-      return value !== null && typeof value !== "string"
-        ? "ค่าเดิมไม่ใช่ข้อความ กรุณากรอกข้อความที่ต้องการอีกครั้ง"
-        : null;
+      return textInputError(value);
     }
   }
 };

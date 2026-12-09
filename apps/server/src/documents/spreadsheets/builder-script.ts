@@ -1,5 +1,7 @@
 // oxlint-disable complexity -- Validate every executable builder boundary before generating the script.
 import { drawSpreadsheetPdfCheckboxes } from "./checkbox-pdf-command";
+import { spreadsheetColumnName } from "./contract";
+import type { SpreadsheetContract } from "./contract";
 import type { SpreadsheetFormulaBinding } from "./formula-bindings";
 import { isSpreadsheetWebUrl } from "./hyperlinks";
 import { spreadsheetProjectDropdownIndicatorCommand } from "./project-dropdown-indicators";
@@ -10,6 +12,7 @@ import {
   uploadPocPreview,
 } from "./upload-poc";
 import type { UploadPocTarget } from "./upload-poc";
+import type { SpreadsheetWorkbook } from "./workbook";
 
 export interface SpreadsheetRowChange {
   action: "insert" | "delete";
@@ -17,7 +20,93 @@ export interface SpreadsheetRowChange {
   /** Zero-based index within the body, including the append position. */
   index: number;
   inputColumns: number[];
+  sequence?: { column: number; rows: number[] };
 }
+
+export const planSpreadsheetRowSequence = (
+  workbook: SpreadsheetWorkbook,
+  contract: SpreadsheetContract,
+  change: Pick<SpreadsheetRowChange, "action" | "index">,
+  locked: ReadonlySet<string>
+) => {
+  const { table } = contract;
+  if (table?.key !== "field_4") {
+    return;
+  }
+  const body = contract.locations[table.anchor];
+  const field = table.columns.find(
+    (column) =>
+      column.key === "seq_no" &&
+      column.type === "text" &&
+      !column.computed &&
+      !column.attachment &&
+      !column.source &&
+      !locked.has(column.id)
+  );
+  if (!body || !field) {
+    return;
+  }
+  const column = spreadsheetColumnName(body.firstColumn + field.offset);
+  const address = (index: number) => `${column}${body.firstRow + index + 1}`;
+  const writes = new Map<string, string>();
+  const rows: number[] = [];
+  const record = (index: number) => {
+    const target = address(index);
+    if (!locked.has(target)) {
+      rows.push(index);
+      writes.set(target, String(index + 1));
+    }
+  };
+  const isOrdinal = (index: number) => {
+    const cell = workbook.cells.get(address(index));
+    return (
+      cell?.formula === null &&
+      (cell.value === index + 1 || cell.value === String(index + 1))
+    );
+  };
+  const count = body.lastRow - body.firstRow + 1;
+  if (change.action === "insert") {
+    record(change.index);
+    if (change.index === count) {
+      // Repair legacy blank appends only after an uninterrupted canonical prefix.
+      let suffix = count;
+      while (suffix > 0) {
+        const cell = workbook.cells.get(address(suffix - 1));
+        if (
+          cell &&
+          (cell.formula !== null || (cell.value !== null && cell.value !== ""))
+        ) {
+          break;
+        }
+        suffix -= 1;
+      }
+      if (suffix > 0 && suffix < count) {
+        let prefix = 0;
+        while (prefix < suffix && isOrdinal(prefix)) {
+          prefix += 1;
+        }
+        if (prefix === suffix) {
+          for (let index = suffix; index < count; index += 1) {
+            record(index);
+          }
+        }
+      }
+    }
+  }
+  const shift = change.action === "insert" ? 1 : -1;
+  for (
+    let index = change.index + (shift === -1 ? 1 : 0);
+    index < count;
+    index += 1
+  ) {
+    if (!locked.has(address(index)) && isOrdinal(index)) {
+      record(index + shift);
+    }
+  }
+  return rows.length
+    ? { sequence: { column: field.offset, rows }, writes }
+    : undefined;
+};
 
 export interface SpreadsheetBuilderJob {
   inputUrl: string;
@@ -101,7 +190,12 @@ export const spreadsheetBuilderScript = (
       !["insert", "delete"].includes(change.action) ||
       change.inputColumns.some(
         (column) => !Number.isSafeInteger(column) || column < 0
-      ))
+      ) ||
+      (change.sequence &&
+        (!change.inputColumns.includes(change.sequence.column) ||
+          change.sequence.rows.some(
+            (row) => !Number.isSafeInteger(row) || row < 0
+          ))))
   ) {
     throw new Error("Invalid spreadsheet row operation");
   }
@@ -192,6 +286,15 @@ if (change) {
     name.SetRefersTo("'" + sheet.GetName().replace(/'/g, "''") + "'!$" + address(firstColumn, firstRow).replace(/(\\d+)$/, "$$$1") + ":$" + address(firstColumn + width - 1, firstRow + count - 2).replace(/(\\d+)$/, "$$$1"));
   }
   var nextCount = count + (change.action === "insert" ? 1 : -1);
+  if (change.sequence) {
+    for (var sequenceIndex = 0; sequenceIndex < change.sequence.rows.length; sequenceIndex++) {
+      var offset = change.sequence.rows[sequenceIndex];
+      if (change.sequence.column >= width || offset >= nextCount) throw new Error("Invalid spreadsheet sequence position");
+      var sequenceCell = sheet.GetRange(address(firstColumn + change.sequence.column, firstRow + offset));
+      if (sequenceCell.SetNumberFormat("@") !== true) throw new Error("Cannot preserve spreadsheet sequence text");
+      sequenceCell.SetValue(String(offset + 1));
+    }
+  }
   for (var validationIndex = 0; validationIndex < prototypeValidations.length; validationIndex++) {
     var rule = prototypeValidations[validationIndex];
     var targetValidation = sheet.GetRange(address(firstColumn + rule.column, firstRow) + ":" + address(firstColumn + rule.column, firstRow + nextCount - 1)).GetValidation();

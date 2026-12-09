@@ -69,6 +69,73 @@ test("projects native cell values without importing styles or formula caches", (
   );
 });
 
+test("accepts numeric Text on opening and stores it as literal text on the next write", () => {
+  const bindings = fixtureBindings();
+  const base = fixtureWorkbook({
+    cells: [
+      { address: "A1", value: 123 },
+      { address: "A4", value: 17 },
+      { address: "C4", value: "00017" },
+      { address: "C5", value: 0 },
+    ],
+  });
+  const previous = readSpreadsheetWorkbook(base);
+  const contract = resolveSpreadsheetContract(bindings, previous);
+  expect(validateTypedSpreadsheet(base, bindings)).toEqual([]);
+  for (const result of [
+    projectNativeSpreadsheet(base, previous, previous, contract),
+    projectTypedSpreadsheet(base, bindings, []),
+  ]) {
+    const { cells } = readSpreadsheetWorkbook(result);
+    expect(cells.get("A1")).toMatchObject({ formula: null, value: "123" });
+    expect(cells.get("A4")?.value).toBe(17);
+    expect(cells.get("C4")?.value).toBe("00017");
+    expect(cells.get("C5")).toMatchObject({ formula: null, value: "0" });
+  }
+  const typed = projectTypedSpreadsheet(base, bindings, [
+    { fieldId: "folio_agency", rowIndex: null, value: -12.5 },
+  ]);
+  expect(readSpreadsheetWorkbook(typed).cells.get("A1")?.value).toBe("-12.5");
+  const locked = new Set(["agency", "C5"]);
+  for (const result of [
+    projectNativeSpreadsheet(base, previous, previous, contract, locked),
+    projectTypedSpreadsheet(base, bindings, [], locked),
+  ]) {
+    const { cells } = readSpreadsheetWorkbook(result);
+    expect(cells.get("A1")?.value).toBe(123);
+    expect(cells.get("C5")?.value).toBe(0);
+  }
+});
+
+test("leaves formula caches and Excel errors in Text invalid, not literal answers", () => {
+  const bindings = fixtureBindings();
+  const base = fixtureWorkbook({
+    cells: [
+      { address: "A1", formula: "1+1", value: 2 },
+      { address: "C4", type: "e", value: "#VALUE!" },
+    ],
+  });
+  expect(
+    validateTypedSpreadsheet(base, bindings).map((issue) => issue.address)
+  ).toEqual(["A1", "C4"]);
+  const workbook = readSpreadsheetWorkbook(base);
+  expect(() =>
+    projectNativeSpreadsheet(
+      base,
+      workbook,
+      workbook,
+      resolveSpreadsheetContract(bindings, workbook)
+    )
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        { address: "A1", fieldId: "folio_agency" },
+        { address: "C4", fieldId: "folio_note" },
+      ],
+    })
+  );
+});
+
 test("aggregates invalid native values, including unchanged legacy values", () => {
   const bindings = fixtureBindings();
   const legacy = { address: "D1", value: "8 ธ.ค. 69" };

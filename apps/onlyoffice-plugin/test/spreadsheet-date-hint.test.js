@@ -143,6 +143,8 @@ test("native date hints follow blank scalar, merged and visible table cells with
   names.body = range(0, 13, 2, 40);
   view.visibleRange = range(0, 13, 4, 13);
   view._drawCellsAndBorders();
+  // The sheet has scrolled; the previous frame's hints must no longer be visible.
+  expect(positions()).toEqual([]);
   flush();
   expect(positions()).toEqual([["dd/mm/yyyy", "102px", "280px", "69px"]]);
   pagehide();

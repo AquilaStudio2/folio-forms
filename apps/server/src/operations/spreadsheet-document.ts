@@ -1,5 +1,6 @@
 import { prisma } from "@onlyoffice/db";
 
+import { planSpreadsheetRowSequence } from "../documents/spreadsheets/builder-script";
 import type { SpreadsheetBuilderJob } from "../documents/spreadsheets/builder-script";
 import { decorateSpreadsheetCheckboxes } from "../documents/spreadsheets/checkbox-export";
 import {
@@ -768,6 +769,9 @@ export const prepareSpreadsheetOperation = async (
       ...(link ? { hyperlink: { target: link, tooltip: undefined } } : {}),
     });
   }
+  const plannedSequence = rowChange
+    ? planSpreadsheetRowSequence(projected, contract, rowChange, locked)
+    : undefined;
   const result = await processSpreadsheet(
     unprotectSpreadsheet(projectedBytes),
     {
@@ -784,6 +788,9 @@ export const prepareSpreadsheetOperation = async (
               inputColumns: contract.table.columns
                 .filter((column) => !column.computed)
                 .map((column) => column.offset),
+              ...(plannedSequence
+                ? { sequence: plannedSequence.sequence }
+                : {}),
             },
           }
         : {}),
@@ -828,7 +835,8 @@ export const prepareSpreadsheetOperation = async (
       workbook,
       contract,
       nextContract,
-      rowChange
+      rowChange,
+      plannedSequence?.writes
     )
   ) {
     fail(
@@ -924,7 +932,10 @@ export const prepareSpreadsheetOperation = async (
           const before = `${spreadsheetColumnName(tableBody.firstColumn + column.offset)}${tableBody.firstRow + oldIndex + 1}`;
           const after = `${spreadsheetColumnName(nextBody.firstColumn + nextColumn.offset)}${nextBody.firstRow + newIndex + 1}`;
           const expectedValue =
-            expected.get(before) ?? projected.cells.get(before)?.value ?? null;
+            plannedSequence?.writes.get(after) ??
+            expected.get(before) ??
+            projected.cells.get(before)?.value ??
+            null;
           const actual = workbook.cells.get(after);
           const actualValue = actual?.value ?? null;
           if (

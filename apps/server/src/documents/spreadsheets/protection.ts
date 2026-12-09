@@ -30,8 +30,8 @@ const inputRangeContains = (
 export const spreadsheetInputRanges = (
   contract: SpreadsheetContract,
   locked: ReadonlySet<string> = new Set()
-): SpreadsheetRange[] => {
-  const ranges: SpreadsheetRange[] = [];
+): (SpreadsheetRange & { text: boolean })[] => {
+  const ranges: (SpreadsheetRange & { text: boolean })[] = [];
   for (const field of contract.fields) {
     const range = contract.locations[field.anchor] as SpreadsheetRange;
     const address = `${spreadsheetColumnName(range.firstColumn)}${range.firstRow + 1}`;
@@ -45,7 +45,7 @@ export const spreadsheetInputRanges = (
       !locked.has(field.key) &&
       !locked.has(address)
     ) {
-      ranges.push(range);
+      ranges.push({ ...range, text: field.type === "text" });
     }
   }
   if (contract.table) {
@@ -61,6 +61,7 @@ export const spreadsheetInputRanges = (
         ...body,
         firstColumn: body.firstColumn + column.offset,
         lastColumn: body.firstColumn + column.offset,
+        text: column.type === "text",
       });
     }
   }
@@ -301,8 +302,10 @@ const protectSpreadsheetWorkbook = (
     );
   }
   const unlockedStyles = new Map<number, number>();
-  const unlockedStyle = (original: number): number => {
-    const existing = unlockedStyles.get(original);
+  const textStyles = new Map<number, number>();
+  const unlockedStyle = (original: number, text: boolean): number => {
+    const cache = text ? textStyles : unlockedStyles;
+    const existing = cache.get(original);
     if (existing !== undefined) {
       return existing;
     }
@@ -315,9 +318,13 @@ const protectSpreadsheetWorkbook = (
       throw new Error("Missing cell protection");
     }
     protection.attributes.locked = "0";
+    if (text) {
+      style.attributes.numFmtId = "49";
+      style.attributes.applyNumberFormat = "1";
+    }
     const index = spreadsheetXmlChildren(xfs, "xf").length;
     xfs.children.push(style);
-    unlockedStyles.set(original, index);
+    cache.set(original, index);
     return index;
   };
   const sheet = spreadsheetXmlTree(
@@ -374,7 +381,10 @@ const protectSpreadsheetWorkbook = (
           cells.set(address, cell);
         }
         cell.attributes.s = String(
-          unlockedStyle(Number(cell.attributes.s ?? "0"))
+          unlockedStyle(
+            Number(cell.attributes.s ?? "0"),
+            editableOpening && range.text
+          )
         );
       }
       row.children = [...cells.values()].toSorted(

@@ -33,8 +33,9 @@ flowchart TD
     config --> method
     method -->|"onlyoffice"| office
     office -->|"XLSX: กรอกในเซลล์"| controls["แก้เฉพาะเซลล์คำตอบด้วยเครื่องมือของ Excel"]
-    controls --> save
-    controls --> submit
+    controls --> textStorage["ช่องข้อความ: เก็บเลขที่กรอกเป็นข้อความ"]
+    textStorage --> save
+    textStorage --> submit
     office -->|"ดาวน์โหลดในหน้ากรอก XLSX"| capture --> file
     method -->|"native และ DOCX"| native
     office --> save

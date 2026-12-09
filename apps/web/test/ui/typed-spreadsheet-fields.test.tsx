@@ -168,24 +168,21 @@ describe("typed spreadsheet cell controls", () => {
     expect(save).toBeEnabled();
   });
 
-  it("leaves saved numbers invalid in Text until the owner re-enters the digits", async () => {
+  it("accepts saved numbers in Text and preserves leading zeros in edits", async () => {
     const { answer, save, user } = mount(
       { id: "text", label: "Notes", type: "text" },
       123
     );
     const notes = screen.getByRole("textbox", { name: "Notes" });
     expect(notes).toHaveValue("123");
-    expect(notes).toHaveAccessibleDescription(
-      "ค่าเดิมไม่ใช่ข้อความ กรุณากรอกข้อความที่ต้องการอีกครั้ง"
-    );
-    expect(notes).toBeInvalid();
-    expect(save).toBeDisabled();
+    expect(notes).toBeValid();
+    expect(save).toBeEnabled();
     expect(answer).toHaveTextContent(/^123$/u);
-    await user.type(notes, "123", {
+    await user.type(notes, "00123", {
       initialSelectionEnd: 3,
       initialSelectionStart: 0,
     });
-    expect(answer).toHaveTextContent('"123"');
+    expect(answer).toHaveTextContent('"00123"');
     expect(save).toBeEnabled();
   });
 

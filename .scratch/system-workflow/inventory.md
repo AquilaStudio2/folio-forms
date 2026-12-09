@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `6eed2138ec92b019d8365c6a029c3c79aed24b5f`
+Commit: `0b2e2a59c6af596cd2e4dc43961d4927d77b7bac`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 

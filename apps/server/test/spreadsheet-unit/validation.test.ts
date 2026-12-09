@@ -4,6 +4,7 @@ import { protectSpreadsheetOpening } from "../../src/documents/spreadsheets/prot
 import {
   applySpreadsheetValidation,
   mismatchedSpreadsheetDraftValidations,
+  prepareCorrectionValidations,
 } from "../../src/documents/spreadsheets/validation";
 import {
   readSpreadsheetWorkbook,
@@ -15,6 +16,12 @@ import {
 } from "../spreadsheet-runtime/runtime-fixture";
 import { fixtureBindings, fixtureWorkbook, mutatePart } from "./fixture";
 
+const workbookRules = (bytes: Uint8Array) =>
+  descendants(workbookXml(bytes).sheet, "dataValidation");
+const dates = (bytes: Uint8Array) =>
+  workbookRules(bytes)
+    .filter((r) => r.attributes.type === "date")
+    .map((r) => r.attributes.sqref);
 describe("authoritative spreadsheet validation", () => {
   test("stores full dropdown values on a protected hidden helper and maps only the editable sheet", () => {
     const bindings = fixtureBindings();
@@ -206,6 +213,46 @@ describe("authoritative spreadsheet validation", () => {
     expect(mismatchedSpreadsheetDraftValidations(workbook, bindings)).toEqual(
       []
     );
+  });
+
+  test("a Correction releases old date cells and restores the published picture hint without touching history or foreign rules", () => {
+    const bindings = fixtureBindings();
+    const [picture] = bindings.fields;
+    if (!picture) {
+      throw new Error("Missing picture field");
+    }
+    picture.type = "picture";
+    const hint =
+      '<dataValidation type="none" error="Enter a valid value for Agency" sqref="A1"/>';
+    const published = mutatePart(
+      applySpreadsheetValidation(fixtureWorkbook(), bindings),
+      "xl/worksheets/sheet1.xml",
+      (xml) => xml.replace("</dataValidations>", `${hint}</dataValidations>`)
+    );
+    const template = readSpreadsheetWorkbook(published);
+    const shifted = mutatePart(published, "xl/workbook.xml", (xml) =>
+      xml.replace("$D$1", "$D$3").replace("$A$1:$B$1", "$A$2")
+    );
+    const source = mutatePart(shifted, "xl/worksheets/sheet1.xml", (xml) =>
+      xml
+        .replace(hint, "")
+        .replace(
+          "</dataValidations>",
+          '<dataValidation type="custom" sqref="D2"><formula1>LEN(D2)&lt;80</formula1></dataValidation></dataValidations>'
+        )
+    );
+    const saved = prepareCorrectionValidations(source, bindings, template);
+    expect(dates(saved)).toEqual(["D3"]);
+    expect(dates(source)).toEqual(["D1:D1"]);
+    expect(
+      workbookRules(saved).find((r) => r.attributes.type === "none")?.attributes
+        .sqref
+    ).toBe("A2");
+    expect(
+      workbookRules(saved).find((r) => r.attributes.sqref === "D2")?.children[0]
+        ?.text
+    ).toBe("LEN(D2)<80");
+    expect(prepareCorrectionValidations(saved, bindings, template)).toBe(saved);
   });
 
   test("moves legacy picture rules without a placeholder and preserves unrelated validation", () => {

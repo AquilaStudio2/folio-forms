@@ -162,6 +162,8 @@ export const installSpreadsheetDateHint = (pluginWindow, bindings) => {
   let frame;
   const schedule = () => {
     if (frame === undefined) {
+      // The grid can scroll before the next animation frame paints new hints.
+      layer.replaceChildren();
       frame = host.requestAnimationFrame(() => {
         frame = undefined;
         render();

@@ -1,5 +1,9 @@
 # Folio Forms: แผนผังการทำงานทั้งระบบ
 
+ทบทวนการเก็บข้อความและเลขลำดับในตาราง Excel วันที่ 9 ธันวาคม 2026 ฐาน `0b2e2a5`: ดูการบันทึกใน §06 และการเพิ่มหรือลบแถวใน §08
+
+ทบทวนการเปิด XLSX Correction วันที่ 9 ธันวาคม 2026 ฐาน `0b2e2a5`: การสร้างสำเนาแก้ไขจาก Revision ที่เลือกไม่เปลี่ยนประวัติ ดู §20
+
 ทบทวนการกรอก XLSX และการเลื่อนแถววันที่ 9 ธันวาคม 2026 ฐาน `6eed2138ec`: ดูพิกัดในกล่องเตือนและกฎกำกับช่องรูปใน §08
 
 ทบทวนหน้า XLSX `/fill` และ Correction วันที่ 8 ธันวาคม 2026 ฐาน `a1bf9480bb`: ช่องกรอกอยู่ในหน้า Folio แยกจากการตั้งค่าของ Admin ชนิดและตำแหน่งมาจาก Published Template ของคำตอบนั้น ดู §08
@@ -502,8 +506,9 @@ flowchart TD
     config --> method
     method -->|"onlyoffice"| office
     office -->|"XLSX: กรอกในเซลล์"| controls["แก้เฉพาะเซลล์คำตอบด้วยเครื่องมือของ Excel"]
-    controls --> save
-    controls --> submit
+    controls --> textStorage["ช่องข้อความ: เก็บเลขที่กรอกเป็นข้อความ"]
+    textStorage --> save
+    textStorage --> submit
     office -->|"ดาวน์โหลดในหน้ากรอก XLSX"| capture --> file
     method -->|"native และ DOCX"| native
     office --> save
@@ -536,9 +541,11 @@ Prefill ของร่างเดิมเป็น snapshot ตอนเร�
 
 คลิกในช่อง Dropdown หรือ TRUE/FALSE หรือกดลูกศรด้านขวาเพื่อเปิดรายการของ Excel เลือกค่าแทนการพิมพ์ทับ คลิกเซลล์อื่นครั้งเดียวเพื่อปิดรายการเดิมและย้ายไปช่องนั้น หรือกด Esc เพื่อปิดโดยไม่เปลี่ยนค่า ช่องข้อความและตัวเลขยังพิมพ์ได้ตามเดิม
 
-ช่องวันที่ว่างที่กรอกได้จะแสดง `dd/mm/yyyy` จาง ๆ ในเซลล์ Excel ทั้งช่องเดี่ยวและคอลัมน์ตาราง ข้อความนี้เป็นคำแนะนำบนหน้าจอ ไม่ใช่คำตอบ ไม่บังวันที่หรือข้อความเดิมที่ต้องแก้ และไม่ติดไปในไฟล์ที่บันทึกหรือดาวน์โหลด
+ช่องวันที่ว่างที่กรอกได้จะแสดง `dd/mm/yyyy` จาง ๆ ในเซลล์ Excel ทั้งช่องเดี่ยวและคอลัมน์ตาราง เมื่อเลื่อนชีต คำใบ้ที่ตำแหน่งเดิมจะหายไปก่อนแสดงที่เซลล์วันที่ซึ่งยังมองเห็น ข้อความนี้เป็นคำแนะนำบนหน้าจอ ไม่ใช่คำตอบ ไม่บังวันที่หรือข้อความเดิมที่ต้องแก้ และไม่ติดไปในไฟล์ที่บันทึกหรือดาวน์โหลด
 
 ใน ONLYOFFICE รุ่น 9.4 ช่อง Boolean แสดง TRUE/FALSE และช่องวันที่ไม่มีปฏิทินในเซลล์ กรอกวันที่ที่มีอยู่จริงเป็น `dd/mm/yyyy` โดยใช้ปี พ.ศ. เช่น `08/12/2569` ระบบตรวจข้อความก่อน Excel จะแปลงค่าเอง แล้วเก็บเป็นวันที่ของ Excel การวางข้อความทีละช่องใช้กฎเดียวกัน ไม่รับการวางหลายช่องทับช่องวันที่ Server ตรวจค่ากับชนิดที่ Admin ตั้งไว้ก่อนบันทึกและแจ้งพิกัดเมื่อค่าผิด Draft เก่าเปิดแก้ได้โดยไม่ปลดล็อกทั้งชีต การอ่านประวัติไม่เขียนทับคำตอบเดิม
+
+ช่องข้อความรับเลขได้ เช่น `237` ระบบบันทึกเป็นข้อความ `237` ทั้งใน XLSX และข้อมูลคำตอบ ไม่เติมเครื่องหมายคำพูดลงในเซลล์ Draft ที่มีเลขเก็บอยู่ก่อนแล้วจึงไม่เตือนเพียงเพราะเป็นตัวเลข การเปิดอ่านไม่แก้ไฟล์เดิม การบันทึกครั้งถัดไปที่สำเร็จจึงแปลงชนิด ค่าเดิมที่เก็บเป็นข้อความ เช่น `0012` ยังคงเดิม กฎของช่อง Number, Date, Dropdown และ Boolean ไม่เปลี่ยน
 
 เมื่อกรอกผิดชนิด กล่องเตือนใน Excel บอกชนิดที่รับและวิธีแก้ กด OK ครั้งเดียวเพื่อกลับไปแก้ค่าที่พิมพ์ หรือกด Cancel ครั้งเดียวเพื่อคืนค่าเดิม การคลิกไปเซลล์อื่นขณะกรอกผิดไม่ทำให้กล่องซ้อนกัน หากตรวจพบตอนบันทึกร่าง ส่งคำตอบ หรือบันทึก Correction ระบบไม่บันทึกและแจ้งพิกัดพร้อมเหตุผล
 
@@ -735,7 +742,7 @@ flowchart TD
         scalarRefs["reconcile canonical references ใน transaction; ไม่ upload/delete"]
         scalarInternal --> rowMinimum{"delete จะทำให้ body เหลือศูนย์แถวหรือไม่"}
         rowMinimum -->|"ใช่: หยุดก่อน mutation"| rowStop
-        rowMinimum -->|"ไม่"| rowProof["ตรวจ trusted before/after workbook: document keys และ physical row mapping"]
+        rowMinimum -->|"ไม่"| rowProof["ตรวจจำนวนแถว พิกัด คำตอบที่ต้องคงไว้ และเลขลำดับของตาราง"]
         rowProof -->|"พิสูจน์ได้"| rowKeep["ปรับ canonical row_index; คง immutable version และ original pending File/removal"]
         rowProof -->|"stale / ambiguous / สูญเสีย pending"| rowStop["หยุดก่อนเปลี่ยนหน้า ไม่ discard หรือ force reload"]
         rowKeep --> scalarRefs
@@ -860,6 +867,10 @@ Initial Correction workspace clone ยังไม่มี attachment reference
 Existing append และ delete-selected ยังคงพฤติกรรมของ ordinary tables เดิม สำหรับ attachment-aware transition server ตรวจ native snapshot เทียบ canonical workbook, ใช้ command ที่รองรับกับ Builder แล้ว resolve contract/output ใหม่ ตรวจ actual body count/column offsets และทุก surviving input cell ตาม old/new physical mapping ก่อน commit Canonical table objects เปลี่ยนเฉพาะ current `row_index`; `EcmAttachmentVersion.rowIndex` เก็บ immutable original upload position และไม่ถูก rewrite การเลื่อนแถวไม่ upload ใหม่ Reference lookup ใช้ nested table column data และ paired receipt เดิม ไม่ index root ด้วย dotted Tag
 
 การตรวจหลังเลื่อนแถวต้องรักษาค่าโครงการ PDMS เดิมของแถวที่เหลือ แม้คอลัมน์นั้นไม่อยู่ในรายการช่องที่พิมพ์ได้และฟอร์มมีไฟล์แนบ ใช้ค่าโครงการใหม่เฉพาะเมื่อการเลือกได้รับการยืนยัน ไม่ใช้ค่าว่างแทนโครงการที่บันทึกไว้แล้ว
+
+คอลัมน์ข้อความ Tag `field_4.seq_no` (ลำดับ) ที่เปิดให้กรอกจะได้เลขลำดับเป็นข้อความเมื่อเพิ่มแถว เช่น ต่อจาก `50` เป็น `51`, `52` เมื่อแทรกหรือลบแถว ระบบปรับเลขของแถวที่เลื่อนเฉพาะค่าที่ตรงกับลำดับเดิม ไม่แก้รหัสที่ผู้ใช้ตั้งเอง เช่น `007` และไม่เดาจากตำแหน่งคอลัมน์ A
+
+ถ้า Draft เดิมมี `1`–`50` ต่อเนื่องแล้วเว้นว่างสองแถวท้าย การเพิ่มแถวต่อท้ายครั้งถัดไปจะเติม `51`, `52`, `53` การเปิดหรือบันทึกโดยไม่เพิ่มแถวไม่เติมช่องว่างย้อนหลัง และไม่เขียนทับ Submission เดิม
 
 เมื่อเพิ่มหรือลบแถว ระบบใช้ Named Range ก่อนและหลังคำสั่ง Builder เพื่อล้างกฎ Data Validation ของ Folio ที่พิกัดเดิม แล้วสร้างกฎตาม Named Range ปัจจุบัน ก่อนบันทึก workbook ดู [`engine.ts`](../../apps/server/src/documents/spreadsheets/engine.ts) และ [`validation.ts`](../../apps/server/src/documents/spreadsheets/validation.ts) ช่อง String ใต้ตารางจึงไม่รับกฎ Date เดิมที่พิกัดเดียวกัน ไม่ล้างกฎ Excel ที่ไม่ได้มาจาก Folio ทั้งชีต และไม่แก้ Draft หรือ Revision เก่าย้อนหลัง หาก Draft มีกฎที่ค้างจากหลายการเลื่อนก่อนแก้ ต้องตรวจพิกัดและซ่อมเป็นรายฉบับโดยรักษาคำตอบและประวัติเดิม
 
@@ -1551,7 +1562,7 @@ flowchart TD
     next["ส่งแล้วเพิ่ม Submission ใหม่"]
     gate{"Admin เปิด Correction ได้หรือไม่"}
     block["Submission ไม่ตรงกับ Response หรือ base/workspace ใช้ไม่ได้"]
-    workspace["สร้าง workspace จาก revision ปัจจุบัน"]
+    workspace["สร้างสำเนาจาก Revision ปัจจุบัน; จัดกฎ XLSX ตามแถวจริง"]
     edit["แก้เอกสารใน workspace; XLSX เลือกไฟล์ผ่าน PoC เดิม"]
     preview["Save workspace ไม่ upload; verified transition คง pending Files/removals"]
     reason["final explicit Save Correction พร้อมเหตุผลและ required"]
@@ -1599,6 +1610,8 @@ Correction ไม่มี `status` ของตนเองใน Prisma schema
 ก่อนคืนการแก้ไขให้ retained Draft ต้องคืน canonical attachment projections ล่าสุดจาก authenticated editor-config ลงเฉพาะ scalar/physical `row_index` ที่ตรวจตำแหน่งแล้ว โดยไม่เปลี่ยน ordinary answers/history หรือปลด worksheet/cell protection Host รอ acknowledgement จาก pinned native frame ที่ตรง Operation/key ภายใน command deadline เดิม หากดึงหรือตรวจ continuation config ไม่สำเร็จ คืน projection ไม่สำเร็จ หรือ reply มาช้า ให้คงงานที่เลือกภายหลังและ known-commit blocked state ไม่เปลี่ยนผลที่บันทึกแล้วเป็น provider unknown และไม่เปิด Save รอบใหม่
 
 XLSX Correction เปิดปุ่ม PoC ที่ตรวจ binding/mapping แล้วด้วย activation เดิม รวมช่องแนบไฟล์รายแถว การตรวจผลค้างตอนเริ่ม editor ใช้ `save-correction` ของ workspace นี้ ไม่ใช้ `save-draft` ของ User
+
+เมื่อสร้าง workspace ใหม่ ระบบตรวจเฉพาะกฎวันที่รายช่องและคำแนะนำช่องรูปที่ระบุเจ้าของได้จาก Published Template ของคำตอบนั้น จัดตำแหน่งตามเซลล์ของ Revision ปัจจุบัน ไม่ย้ายค่าคำตอบหรือรูป ไม่เปลี่ยน Submission หรือ Correction รุ่นก่อน การเปิด workspace เดิมที่ lease ยังใช้ได้จะทำงานต่อโดยไม่เขียนทับสิ่งที่แก้ค้าง การบันทึกยังตรวจชนิดข้อมูลเดิมทุกครั้ง
 
 ในโค้ดปัจจุบันหน้า fill เปิดร่างรอบถัดไปหลัง Submit สำเร็จทันที หากการเปิดนั้นสำเร็จ Response จะเป็น draft และ Admin จะสร้าง Correction บน Submission ก่อนหน้าไม่ได้ แม้ประวัติการส่งยังอยู่ นี่เป็นผลของสอง flow ที่เชื่อมกันจริง ไม่ใช่เพียงการซ่อนปุ่มใน UI
 
