@@ -949,7 +949,7 @@ test("accepts only authenticated parent dirty commands", async () => {
       source: harness.parentWindow,
     },
     {
-      data: { ...validRunAction, action: "submit" },
+      data: { ...validRunAction, action: "publish" },
       origin: harness.parentOrigin,
       source: harness.parentWindow,
     },
@@ -998,6 +998,33 @@ test("accepts only authenticated parent dirty commands", async () => {
       .filter(({ message }) => message.type === "dirty-state")
       .map(({ message }) => message.dirty)
   ).toEqual([true, false, true, false]);
+});
+
+test("DOCX Submit runs from the confirming fill page through the bridge", async () => {
+  const harness = createHarness({
+    action: "draft",
+    capabilityResponses: ["submit-capability"],
+    responses: [{ ok: true }],
+  });
+  acknowledgeBridge(harness);
+  harness.dispatch({
+    data: {
+      action: "submit",
+      bridgeId: harness.bridgeId,
+      source: "folio-parent",
+      type: "run-action",
+    },
+    origin: harness.parentOrigin,
+    source: harness.parentWindow,
+  });
+  await flushPlugin();
+  expect(harness.requests).toHaveLength(1);
+  expect(harness.requests[0].url).toEndWith("/submit");
+  expect(
+    harness.messages
+      .filter(({ message }) => message.type === "operation")
+      .at(-1).message
+  ).toMatchObject({ action: "submit", status: "completed" });
 });
 
 test("runs correction saves with a reason and correction endpoint", async () => {

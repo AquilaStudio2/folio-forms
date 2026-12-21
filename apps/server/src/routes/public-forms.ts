@@ -8,6 +8,11 @@ import { XLSX_CONTENT_TYPE } from "../documents/spreadsheets/workbook";
 import { findFormByPublicId } from "../forms/query";
 import { fail } from "../http/errors";
 import { jsonRecord } from "../http/input";
+import type {
+  FormWithDocuments,
+  Response as ResponseRecord,
+  Submission,
+} from "../model-types";
 import {
   deleteObjects,
   deleteObjectUnlessCanonical,
@@ -131,386 +136,431 @@ export function registerPublicFormRoutes(
         });
       }
     )
-    .post("/api/forms/:publicId/start", async ({ request, params, set }) => {
-      const identity = await requireIdentity(request);
-      requireResponseWriter(identity);
-      const form = await findFormByPublicId(params.publicId);
-      const publishedTemplate = form.publishedTemplate;
-      const pendingClaimToken = pendingClaimFor(request);
-      const prefillConfiguration = publishedTemplate
-        ? await prisma.prefillConfiguration.findUnique({
-            include: { fields: true },
-            where: { publishedTemplateId: publishedTemplate.id },
-          })
-        : null;
-      const hasPrefillConfiguration =
-        (prefillConfiguration?.fields.length ?? 0) > 0;
-      const existing = await prisma.response.findUnique({
-        include: {
-          prefillSnapshot: true,
-          submissions: { orderBy: { createdAt: "desc" }, take: 1 },
-        },
-        where: {
-          formId_userId: { formId: form.id, userId: identity.id },
-        },
-      });
-      const latestSubmission = existing?.submissions[0] ?? null;
-      if (
-        !publishedTemplate?.objectKey ||
-        !publishedTemplate.documentKey ||
-        (form.status !== FormStatus.published &&
-          !(form.status === FormStatus.archived && existing))
-      ) {
+    .post(
+      "/api/forms/:publicId/start",
+      async ({ body, request, params, set }) => {
+        const identity = await requireIdentity(request);
+        requireResponseWriter(identity);
+        // Only an explicit request starts the next round after a Submission;
+        // otherwise the owner keeps seeing the submitted revision read-only.
+        const newRound =
+          typeof body === "object" &&
+          body !== null &&
+          (body as Record<string, unknown>).newRound === true;
+        const form = await findFormByPublicId(params.publicId);
+        const publishedTemplate = form.publishedTemplate;
+        const pendingClaimToken = pendingClaimFor(request);
+        const prefillConfiguration = publishedTemplate
+          ? await prisma.prefillConfiguration.findUnique({
+              include: { fields: true },
+              where: { publishedTemplateId: publishedTemplate.id },
+            })
+          : null;
+        const hasPrefillConfiguration =
+          (prefillConfiguration?.fields.length ?? 0) > 0;
+        const existing = await prisma.response.findUnique({
+          include: {
+            prefillSnapshot: true,
+            submissions: { orderBy: { createdAt: "desc" }, take: 1 },
+          },
+          where: {
+            formId_userId: { formId: form.id, userId: identity.id },
+          },
+        });
+        const latestSubmission = existing?.submissions[0] ?? null;
+        if (
+          !publishedTemplate?.objectKey ||
+          !publishedTemplate.documentKey ||
+          (form.status !== FormStatus.published &&
+            !(form.status === FormStatus.archived && existing))
+        ) {
+          if (pendingClaimToken) {
+            handoffUnavailable();
+          }
+          fail(
+            409,
+            "form_unavailable",
+            "This form is not accepting new responses"
+          );
+        }
+        // A handoff claim arriving for an already-submitted response means the
+        // external system wants a receipt, not another editing pass.
+        if (
+          existing?.status === ResponseStatus.submitted &&
+          pendingClaimToken
+        ) {
+          try {
+            await consumeSubmittedPrefillHandoff(
+              form,
+              identity,
+              pendingClaimToken,
+              existing.id,
+              handoffClock
+            );
+            set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
+          } catch (error) {
+            set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
+            throw error;
+          }
+          if (!latestSubmission) {
+            fail(500, "internal_error", "The submitted receipt is unavailable");
+          }
+          return submittedReceipt(form, existing, latestSubmission);
+        }
+        if (existing?.status === ResponseStatus.submitting) {
+          fail(
+            409,
+            "operation_in_progress",
+            "Your submission is being processed"
+          );
+        }
         if (pendingClaimToken) {
-          handoffUnavailable();
+          if (!hasPrefillConfiguration) {
+            handoffUnavailable();
+          }
+          try {
+            const redeemed = await redeemPrefillHandoff(
+              form,
+              identity,
+              pendingClaimToken,
+              handoffClock
+            );
+            await deleteObjects(redeemed.cleanupObjectKeys);
+            set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
+            return {
+              documentKind: form.documentKind,
+              editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${redeemed.response.id}&action=fill`,
+              fillMethod: form.fillMethod,
+              prefill: {
+                data: jsonRecord(redeemed.response.prefillSnapshot?.values),
+                editableFields: redeemed.response.prefillSnapshot
+                  ? editableFieldsForSnapshot(redeemed.response.prefillSnapshot)
+                  : {},
+              },
+              response: responseSummary(redeemed.response),
+            };
+          } catch (error) {
+            set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
+            throw error;
+          }
         }
-        fail(
-          409,
-          "form_unavailable",
-          "This form is not accepting new responses"
-        );
-      }
-      // A handoff claim arriving for an already-submitted response means the
-      // external system wants a receipt, not another editing pass.
-      if (existing?.status === ResponseStatus.submitted && pendingClaimToken) {
-        try {
-          await consumeSubmittedPrefillHandoff(
-            form,
-            identity,
-            pendingClaimToken,
-            existing.id,
-            handoffClock
-          );
-          set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
-        } catch (error) {
-          set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
-          throw error;
+        if (hasPrefillConfiguration && !existing) {
+          prefillRequired();
         }
-        if (!latestSubmission) {
-          fail(500, "internal_error", "The submitted receipt is unavailable");
+        if (existing?.status === ResponseStatus.submitted && !newRound) {
+          if (!latestSubmission) {
+            fail(500, "internal_error", "The submitted receipt is unavailable");
+          }
+          return submittedReceipt(form, existing, latestSubmission);
         }
-        return {
-          documentKind: form.documentKind,
-          fillMethod: form.fillMethod,
-          receiptUrl: `/receipt/${latestSubmission.id}`,
-          response: responseSummary(existing, {
-            submissionId: latestSubmission.id,
-            submittedAt: latestSubmission.createdAt,
-          }),
-          submissionId: latestSubmission.id,
-        };
-      }
-      if (existing?.status === ResponseStatus.submitting) {
-        fail(
-          409,
-          "operation_in_progress",
-          "Your submission is being processed"
-        );
-      }
-      if (pendingClaimToken) {
-        if (!hasPrefillConfiguration) {
-          handoffUnavailable();
-        }
-        try {
-          const redeemed = await redeemPrefillHandoff(
-            form,
-            identity,
-            pendingClaimToken,
-            handoffClock
-          );
-          await deleteObjects(redeemed.cleanupObjectKeys);
-          set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
+        if (
+          existing?.status === ResponseStatus.draft &&
+          existing.publishedVersion === form.version &&
+          existing.draftObjectKey &&
+          existing.draftDocumentKey
+        ) {
+          if (!(await objectExists(existing.draftObjectKey))) {
+            fail(
+              409,
+              "document_unavailable",
+              "Response document artifact is unavailable"
+            );
+          }
           return {
             documentKind: form.documentKind,
-            editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${redeemed.response.id}&action=fill`,
+            editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${existing.id}&action=${existing.draftData ? "draft" : "fill"}`,
             fillMethod: form.fillMethod,
-            prefill: {
-              data: jsonRecord(redeemed.response.prefillSnapshot?.values),
-              editableFields: redeemed.response.prefillSnapshot
-                ? editableFieldsForSnapshot(redeemed.response.prefillSnapshot)
-                : {},
-            },
-            response: responseSummary(redeemed.response),
+            prefill: existing.draftData ? null : undefined,
+            response: responseSummary(existing),
           };
-        } catch (error) {
-          set.headers["Set-Cookie"] = pendingClaimCookie("", 0);
-          throw error;
         }
-      }
-      if (hasPrefillConfiguration && !existing) {
-        prefillRequired();
-      }
-      if (
-        existing?.status === ResponseStatus.draft &&
-        existing.publishedVersion === form.version &&
-        existing.draftObjectKey &&
-        existing.draftDocumentKey
-      ) {
-        if (!(await objectExists(existing.draftObjectKey))) {
+
+        // Reopening a submitted response (e.g. resubmitting a native form)
+        // seeds the new draft from the last Submission instead of a blank
+        // template, so the user picks up editing where they left off.
+        // Excel forms are re-filled from a blank template every time instead,
+        // so a monthly table can be submitted and refilled from scratch.
+        const reopeningSubmitted =
+          existing?.status === ResponseStatus.submitted;
+        if (reopeningSubmitted && !latestSubmission) {
+          fail(500, "internal_error", "The submitted receipt is unavailable");
+        }
+        const seedFromSubmission =
+          reopeningSubmitted && form.documentKind !== "xlsx";
+        const sourceObjectKey =
+          seedFromSubmission && latestSubmission
+            ? latestSubmission.objectKey
+            : publishedTemplate.objectKey;
+        if (!(await objectExists(sourceObjectKey))) {
           fail(
             409,
             "document_unavailable",
-            "Response document artifact is unavailable"
+            seedFromSubmission
+              ? "Response document artifact is unavailable"
+              : "The published document artifact is unavailable"
           );
         }
-        return {
-          documentKind: form.documentKind,
-          editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${existing.id}&action=${existing.draftData ? "draft" : "fill"}`,
-          fillMethod: form.fillMethod,
-          prefill: existing.draftData ? null : undefined,
-          response: responseSummary(existing),
-        };
-      }
-
-      // Reopening a submitted response (e.g. resubmitting a native form)
-      // seeds the new draft from the last Submission instead of a blank
-      // template, so the user picks up editing where they left off.
-      // Excel forms are re-filled from a blank template every time instead,
-      // so a monthly table can be submitted and refilled from scratch.
-      const reopeningSubmitted = existing?.status === ResponseStatus.submitted;
-      if (reopeningSubmitted && !latestSubmission) {
-        fail(500, "internal_error", "The submitted receipt is unavailable");
-      }
-      const seedFromSubmission =
-        reopeningSubmitted && form.documentKind !== "xlsx";
-      const sourceObjectKey =
-        seedFromSubmission && latestSubmission
-          ? latestSubmission.objectKey
-          : publishedTemplate.objectKey;
-      if (!(await objectExists(sourceObjectKey))) {
-        fail(
-          409,
-          "document_unavailable",
-          seedFromSubmission
-            ? "Response document artifact is unavailable"
-            : "The published document artifact is unavailable"
+        const document = await readObject(sourceObjectKey);
+        const draftDataSeed =
+          seedFromSubmission && latestSubmission
+            ? jsonValue(latestSubmission.data)
+            : Prisma.DbNull;
+        const responseId = existing?.id ?? crypto.randomUUID();
+        const draftObjectKey = objectKey(
+          "responses",
+          responseId,
+          "draft",
+          crypto.randomUUID(),
+          form.documentKind
         );
-      }
-      const document = await readObject(sourceObjectKey);
-      const draftDataSeed =
-        seedFromSubmission && latestSubmission
-          ? jsonValue(latestSubmission.data)
-          : Prisma.DbNull;
-      const responseId = existing?.id ?? crypto.randomUUID();
-      const draftObjectKey = objectKey(
-        "responses",
-        responseId,
-        "draft",
-        crypto.randomUUID(),
-        form.documentKind
-      );
-      const draftDocumentKey = `response-${responseId}-${crypto.randomUUID()}`;
-      const snapshotId = crypto.randomUUID();
-      let unusedDraftObjectKey: string | undefined;
-      const isSpreadsheet = form.documentKind === "xlsx";
-      const transactionTimeout = 5000;
-      if (isSpreadsheet) {
-        await prisma.objectCleanupIntent.create({
-          data: {
-            cleanupAfter: new Date(Date.now() + objectCleanupIntentGraceMs),
-            objectKey: draftObjectKey,
-          },
-        });
-      }
-      try {
-        await putObject(
-          draftObjectKey,
-          document,
-          form.documentKind === "xlsx" ? XLSX_CONTENT_TYPE : DOCX_CONTENT_TYPE
-        );
-        const response = await prisma.$transaction(
-          async (tx) => {
-            const [lockedFormRow] = await tx.$queryRaw<{ id: string }[]>(
-              Prisma.sql`
+        const draftDocumentKey = `response-${responseId}-${crypto.randomUUID()}`;
+        const snapshotId = crypto.randomUUID();
+        let unusedDraftObjectKey: string | undefined;
+        const isSpreadsheet = form.documentKind === "xlsx";
+        const transactionTimeout = 5000;
+        if (isSpreadsheet) {
+          await prisma.objectCleanupIntent.create({
+            data: {
+              cleanupAfter: new Date(Date.now() + objectCleanupIntentGraceMs),
+              objectKey: draftObjectKey,
+            },
+          });
+        }
+        try {
+          await putObject(
+            draftObjectKey,
+            document,
+            form.documentKind === "xlsx" ? XLSX_CONTENT_TYPE : DOCX_CONTENT_TYPE
+          );
+          const response = await prisma.$transaction(
+            async (tx) => {
+              const [lockedFormRow] = await tx.$queryRaw<{ id: string }[]>(
+                Prisma.sql`
                 SELECT "id"
                 FROM "forms"
                 WHERE "id" = ${form.id}::uuid
                 FOR UPDATE
               `
-            );
-            if (!lockedFormRow) {
-              fail(404, "not_found", "The form was not found");
-            }
-            const lockedForm = await tx.form.findUnique({
-              include: { publishedTemplate: true },
-              where: { id: lockedFormRow.id },
-            });
-            const current = await tx.response.findUnique({
-              where: {
-                formId_userId: { formId: form.id, userId: identity.id },
-              },
-            });
-            if (lockedForm?.status === FormStatus.archived && !current) {
-              fail(
-                409,
-                "form_unavailable",
-                "This form is not accepting new responses"
               );
-            }
-            if (
-              !lockedForm ||
-              (lockedForm.status !== FormStatus.published &&
-                !(lockedForm.status === FormStatus.archived && current)) ||
-              lockedForm.version !== form.version ||
-              !lockedForm.publishedTemplate ||
-              lockedForm.publishedTemplate.id !== publishedTemplate.id
-            ) {
-              fail(409, "stale_form", "The form was published while starting");
-            }
-            if (current?.status === ResponseStatus.submitting) {
-              fail(
-                409,
-                "operation_in_progress",
-                "Your submission is being processed"
-              );
-            }
-            if (
-              current?.status === ResponseStatus.draft &&
-              current.publishedVersion === form.version &&
-              current.draftDocumentKey &&
-              current.draftObjectKey
-            ) {
-              unusedDraftObjectKey = draftObjectKey;
-              return current;
-            }
-            const responseTargetId = current?.id ?? responseId;
-            if (!current) {
-              await tx.response.create({
+              if (!lockedFormRow) {
+                fail(404, "not_found", "The form was not found");
+              }
+              const lockedForm = await tx.form.findUnique({
+                include: { publishedTemplate: true },
+                where: { id: lockedFormRow.id },
+              });
+              const current = await tx.response.findUnique({
+                where: {
+                  formId_userId: { formId: form.id, userId: identity.id },
+                },
+              });
+              if (lockedForm?.status === FormStatus.archived && !current) {
+                fail(
+                  409,
+                  "form_unavailable",
+                  "This form is not accepting new responses"
+                );
+              }
+              if (
+                !lockedForm ||
+                (lockedForm.status !== FormStatus.published &&
+                  !(lockedForm.status === FormStatus.archived && current)) ||
+                lockedForm.version !== form.version ||
+                !lockedForm.publishedTemplate ||
+                lockedForm.publishedTemplate.id !== publishedTemplate.id
+              ) {
+                fail(
+                  409,
+                  "stale_form",
+                  "The form was published while starting"
+                );
+              }
+              if (current?.status === ResponseStatus.submitting) {
+                fail(
+                  409,
+                  "operation_in_progress",
+                  "Your submission is being processed"
+                );
+              }
+              if (current?.status === ResponseStatus.submitted && !newRound) {
+                fail(
+                  409,
+                  "response_submitted",
+                  "The response was submitted while starting"
+                );
+              }
+              if (
+                current?.status === ResponseStatus.draft &&
+                current.publishedVersion === form.version &&
+                current.draftDocumentKey &&
+                current.draftObjectKey
+              ) {
+                unusedDraftObjectKey = draftObjectKey;
+                return current;
+              }
+              const responseTargetId = current?.id ?? responseId;
+              if (!current) {
+                await tx.response.create({
+                  data: {
+                    draftData: draftDataSeed,
+                    draftDocumentKey,
+                    draftObjectKey,
+                    form: { connect: { id: form.id } },
+                    id: responseTargetId,
+                    owner: { connect: { id: identity.id } },
+                    publishedTemplate: {
+                      connect: { id: lockedForm.publishedTemplate.id },
+                    },
+                    publishedVersion: form.version,
+                    spreadsheetInitialized:
+                      form.documentKind === "xlsx" && seedFromSubmission,
+                    status: ResponseStatus.draft,
+                  },
+                });
+              }
+              await tx.prefillSnapshot.deleteMany({
+                where: { responseId: responseTargetId },
+              });
+              await tx.prefillSnapshot.create({
+                data: {
+                  form: { connect: { id: form.id } },
+                  id: snapshotId,
+                  lockedFields: jsonValue({}),
+                  owner: { connect: { id: identity.id } },
+                  response: { connect: { id: responseTargetId } },
+                  values: jsonValue({}),
+                },
+              });
+              const updated = await tx.response.updateMany({
                 data: {
                   draftData: draftDataSeed,
                   draftDocumentKey,
                   draftObjectKey,
-                  form: { connect: { id: form.id } },
-                  id: responseTargetId,
-                  owner: { connect: { id: identity.id } },
-                  publishedTemplate: {
-                    connect: { id: lockedForm.publishedTemplate.id },
-                  },
+                  publishedTemplateId: lockedForm.publishedTemplate.id,
                   publishedVersion: form.version,
                   spreadsheetInitialized:
                     form.documentKind === "xlsx" && seedFromSubmission,
                   status: ResponseStatus.draft,
+                  updatedAt: new Date(),
                 },
+                where: { id: responseTargetId },
               });
-            }
-            await tx.prefillSnapshot.deleteMany({
-              where: { responseId: responseTargetId },
-            });
-            await tx.prefillSnapshot.create({
-              data: {
-                form: { connect: { id: form.id } },
-                id: snapshotId,
-                lockedFields: jsonValue({}),
-                owner: { connect: { id: identity.id } },
-                response: { connect: { id: responseTargetId } },
-                values: jsonValue({}),
-              },
-            });
-            const updated = await tx.response.updateMany({
-              data: {
-                draftData: draftDataSeed,
-                draftDocumentKey,
-                draftObjectKey,
-                publishedTemplateId: lockedForm.publishedTemplate.id,
-                publishedVersion: form.version,
-                spreadsheetInitialized:
-                  form.documentKind === "xlsx" && seedFromSubmission,
-                status: ResponseStatus.draft,
-                updatedAt: new Date(),
-              },
-              where: { id: responseTargetId },
-            });
-            if (updated.count !== 1) {
-              fail(500, "start_failed", "Unable to start response");
-            }
-            if (isSpreadsheet) {
-              // Keep the candidate ineligible for sweeping until this transaction can commit.
-              const retired = await tx.objectCleanupIntent.deleteMany({
-                where: {
-                  cleanupAfter: {
-                    gt: new Date(Date.now() + transactionTimeout),
-                  },
-                  objectKey: draftObjectKey,
-                },
-              });
-              if (retired.count !== 1) {
-                fail(
-                  409,
-                  "start_expired",
-                  "The new workbook could not be committed"
-                );
+              if (updated.count !== 1) {
+                fail(500, "start_failed", "Unable to start response");
               }
-            }
-            return tx.response.findUnique({ where: { id: responseTargetId } });
-          },
-          {
-            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-            timeout: transactionTimeout,
-          }
-        );
-        if (!response) {
-          fail(500, "start_failed", "Unable to start response");
-        }
-        if (isSpreadsheet) {
-          if (
-            response.draftObjectKey === draftObjectKey &&
-            existing?.draftObjectKey
-          ) {
-            await deleteObjectUnlessCanonical(existing.draftObjectKey);
-          }
-        } else {
-          await deleteObjects([existing?.draftObjectKey, unusedDraftObjectKey]);
-        }
-        return {
-          documentKind: form.documentKind,
-          editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${response.id}&action=${response.draftData ? "draft" : "fill"}`,
-          fillMethod: form.fillMethod,
-          prefill: response.draftData ? null : { data: {}, editableFields: {} },
-          response: responseSummary(response),
-        };
-      } catch (error) {
-        if (!isSpreadsheet) {
-          await deleteObjectUnlessCanonical(draftObjectKey);
-        }
-        if (databaseErrorCode(error) === "P2034") {
-          const current = await prisma.response.findUnique({
-            where: {
-              formId_userId: { formId: form.id, userId: identity.id },
+              if (isSpreadsheet) {
+                // Keep the candidate ineligible for sweeping until this transaction can commit.
+                const retired = await tx.objectCleanupIntent.deleteMany({
+                  where: {
+                    cleanupAfter: {
+                      gt: new Date(Date.now() + transactionTimeout),
+                    },
+                    objectKey: draftObjectKey,
+                  },
+                });
+                if (retired.count !== 1) {
+                  fail(
+                    409,
+                    "start_expired",
+                    "The new workbook could not be committed"
+                  );
+                }
+              }
+              return tx.response.findUnique({
+                where: { id: responseTargetId },
+              });
             },
-          });
-          if (
-            current?.status === ResponseStatus.draft &&
-            current.publishedVersion === form.version &&
-            current.draftDocumentKey &&
-            current.draftObjectKey &&
-            (await objectExists(current.draftObjectKey))
-          ) {
-            return {
-              documentKind: form.documentKind,
-              editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${current.id}&action=${current.draftData ? "draft" : "fill"}`,
-              fillMethod: form.fillMethod,
-              prefill: current.draftData
-                ? null
-                : { data: {}, editableFields: {} },
-              response: responseSummary(current),
-            };
-          }
-        }
-        throw error;
-      } finally {
-        if (isSpreadsheet) {
-          try {
-            const pending = await prisma.objectCleanupIntent.updateMany({
-              data: { cleanupAfter: new Date() },
-              where: { objectKey: draftObjectKey },
-            });
-            if (pending.count !== 0) {
-              await drainObjectCleanupIntents([draftObjectKey]);
+            {
+              isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+              timeout: transactionTimeout,
             }
-          } catch (error) {
-            console.error("Spreadsheet start cleanup will be retried", error);
+          );
+          if (!response) {
+            fail(500, "start_failed", "Unable to start response");
+          }
+          if (isSpreadsheet) {
+            if (
+              response.draftObjectKey === draftObjectKey &&
+              existing?.draftObjectKey
+            ) {
+              await deleteObjectUnlessCanonical(existing.draftObjectKey);
+            }
+          } else {
+            await deleteObjects([
+              existing?.draftObjectKey,
+              unusedDraftObjectKey,
+            ]);
+          }
+          return {
+            documentKind: form.documentKind,
+            editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${response.id}&action=${response.draftData ? "draft" : "fill"}`,
+            fillMethod: form.fillMethod,
+            prefill: response.draftData
+              ? null
+              : { data: {}, editableFields: {} },
+            response: responseSummary(response),
+          };
+        } catch (error) {
+          if (!isSpreadsheet) {
+            await deleteObjectUnlessCanonical(draftObjectKey);
+          }
+          if (databaseErrorCode(error) === "P2034") {
+            const current = await prisma.response.findUnique({
+              where: {
+                formId_userId: { formId: form.id, userId: identity.id },
+              },
+            });
+            if (
+              current?.status === ResponseStatus.draft &&
+              current.publishedVersion === form.version &&
+              current.draftDocumentKey &&
+              current.draftObjectKey &&
+              (await objectExists(current.draftObjectKey))
+            ) {
+              return {
+                documentKind: form.documentKind,
+                editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${current.id}&action=${current.draftData ? "draft" : "fill"}`,
+                fillMethod: form.fillMethod,
+                prefill: current.draftData
+                  ? null
+                  : { data: {}, editableFields: {} },
+                response: responseSummary(current),
+              };
+            }
+          }
+          throw error;
+        } finally {
+          if (isSpreadsheet) {
+            try {
+              const pending = await prisma.objectCleanupIntent.updateMany({
+                data: { cleanupAfter: new Date() },
+                where: { objectKey: draftObjectKey },
+              });
+              if (pending.count !== 0) {
+                await drainObjectCleanupIntents([draftObjectKey]);
+              }
+            } catch (error) {
+              console.error("Spreadsheet start cleanup will be retried", error);
+            }
           }
         }
       }
-    });
+    );
+}
+
+function submittedReceipt(
+  form: Pick<FormWithDocuments, "documentKind" | "fillMethod">,
+  response: ResponseRecord,
+  submission: Pick<Submission, "createdAt" | "id">
+) {
+  return {
+    documentKind: form.documentKind,
+    fillMethod: form.fillMethod,
+    receiptUrl: `/receipt/${submission.id}`,
+    response: responseSummary(response, {
+      submissionId: submission.id,
+      submittedAt: submission.createdAt,
+    }),
+    submissionId: submission.id,
+  };
 }

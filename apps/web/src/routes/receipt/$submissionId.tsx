@@ -1,14 +1,32 @@
 // oxlint-disable unicorn(filename-case) -- TanStack Router requires this dynamic route filename.
-import { createFileRoute, Link, useParams } from "@tanstack/react-router";
-import { ArrowLeft, CheckCircle2, Download, FileText } from "lucide-react";
+import {
+  createFileRoute,
+  Link,
+  useNavigate,
+  useParams,
+} from "@tanstack/react-router";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Download,
+  FilePlus2,
+  FileText,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   SubmissionFields,
   SubmissionRevisionHistory,
 } from "@/components/submission-result-viewer";
 import { Card, Notice, Spinner } from "@/components/ui";
-import { ApiError, apiGet, downloadArtifact, formatDate } from "@/lib/api";
+import {
+  ApiError,
+  apiGet,
+  apiPost,
+  downloadArtifact,
+  formatDate,
+} from "@/lib/api";
 import type {
   ReceiptField,
   SpreadsheetResultContract,
@@ -43,6 +61,11 @@ const ReceiptRoute = () => {
   >([]);
   const [viewRevision, setViewRevision] = useState(0);
   const [returnUrl, setReturnUrl] = useState<string | null>(null);
+  const [newRoundAvailable, setNewRoundAvailable] = useState(false);
+  const [newRoundConfirmation, setNewRoundConfirmation] = useState(false);
+  const [newRoundBusy, setNewRoundBusy] = useState(false);
+  const [newRoundError, setNewRoundError] = useState<string | null>(null);
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -53,6 +76,7 @@ const ReceiptRoute = () => {
           data: Record<string, unknown>;
           fields: ReceiptField[];
           documentKind?: "docx" | "xlsx";
+          newRoundAvailable?: boolean;
           spreadsheetContract?: SpreadsheetResultContract | null;
           returnUrl: string;
           submission: Submission;
@@ -68,6 +92,7 @@ const ReceiptRoute = () => {
           setDocumentKind(payload.documentKind ?? "docx");
           setRevisions(history.revisions);
           setReturnUrl(payload.returnUrl);
+          setNewRoundAvailable(payload.newRoundAvailable === true);
           setSubmission(payload.submission);
         }
       } catch (caughtError) {
@@ -129,8 +154,37 @@ const ReceiptRoute = () => {
     );
   };
 
+  const { formPublicId } = submission;
+  const startNewRound = async () => {
+    setNewRoundConfirmation(false);
+    if (!formPublicId || newRoundBusy) {
+      return;
+    }
+    setNewRoundBusy(true);
+    setNewRoundError(null);
+    try {
+      await apiPost(`/api/forms/${formPublicId}/start`, { newRound: true });
+      await navigate({
+        params: { publicId: formPublicId },
+        search: { responseId: undefined },
+        to: "/forms/$publicId/fill",
+      });
+    } catch {
+      setNewRoundError("สร้างแบบฟอร์มใหม่ไม่สำเร็จ กรุณาลองใหม่");
+      setNewRoundBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[var(--canvas)] px-5 py-12">
+      <ConfirmDialog
+        cancelLabel="ยกเลิก"
+        confirmLabel="สร้าง"
+        onCancel={() => setNewRoundConfirmation(false)}
+        onConfirm={startNewRound}
+        open={newRoundConfirmation}
+        title="ยืนยันการสร้างแบบฟอร์มใหม่"
+      />
       <div className="mx-auto max-w-3xl">
         <div className="mb-8 flex items-center justify-between gap-4">
           <Link
@@ -192,6 +246,17 @@ const ReceiptRoute = () => {
               <Download size={15} />
               PDF
             </button>
+            {newRoundAvailable && formPublicId ? (
+              <button
+                type="button"
+                disabled={newRoundBusy}
+                onClick={() => setNewRoundConfirmation(true)}
+                className="inline-flex min-h-10 items-center gap-2 rounded-[10px] border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm font-semibold hover:border-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {newRoundBusy ? <Spinner /> : <FilePlus2 size={15} />}
+                สร้างแบบฟอร์มใหม่
+              </button>
+            ) : null}
             {returnUrl ? (
               <a
                 href={returnUrl}
@@ -201,6 +266,11 @@ const ReceiptRoute = () => {
               </a>
             ) : null}
           </div>
+          {newRoundError ? (
+            <div className="border-b border-[var(--line)] p-5">
+              <Notice tone="danger">{newRoundError}</Notice>
+            </div>
+          ) : null}
           <div className="border-b border-[var(--line)] p-5 sm:p-7">
             <h2 className="font-semibold">ประวัติ Correction</h2>
             <SubmissionRevisionHistory

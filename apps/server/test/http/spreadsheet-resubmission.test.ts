@@ -90,9 +90,33 @@ test("xlsx: reopening after a submit refills from the blank template, not the su
     },
   });
 
-  const startResponse = await app.handle(
+  // Reopening the fill page shows the submitted receipt without a new round.
+  const receiptResponse = await app.handle(
     new Request(`http://test.local/api/forms/${publicId}/start`, {
       headers: { Authorization: `Bearer ${userBearer}` },
+      method: "POST",
+    })
+  );
+  expect(receiptResponse.status).toBe(200);
+  const receipt = (await receiptResponse.json()) as {
+    editorConfigUrl?: string;
+    submissionId?: string;
+  };
+  expect(receipt.submissionId).toEqual(expect.any(String));
+  expect(receipt.editorConfigUrl).toBeUndefined();
+  const stillSubmitted = await prisma.response.findUniqueOrThrow({
+    where: { id: response.id },
+  });
+  expect(stillSubmitted.status).toBe("submitted");
+  expect(stillSubmitted.draftObjectKey).toBeNull();
+
+  const startResponse = await app.handle(
+    new Request(`http://test.local/api/forms/${publicId}/start`, {
+      body: JSON.stringify({ newRound: true }),
+      headers: {
+        Authorization: `Bearer ${userBearer}`,
+        "Content-Type": "application/json",
+      },
       method: "POST",
     })
   );

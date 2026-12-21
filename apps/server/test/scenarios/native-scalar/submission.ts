@@ -235,9 +235,53 @@ export const runNativeResubmit = async (
     where: { id: responseId },
   });
   expect(submittedResponse.status).toBe("submitted");
+  // Reopening the fill page keeps showing the submitted receipt read-only.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const receiptStartResponse = await app.handle(
+      new Request(`http://test.local/api/forms/${publicId}/start`, {
+        headers: { Authorization: `Bearer ${userBearer}` },
+        method: "POST",
+      })
+    );
+    expect(receiptStartResponse.status).toBe(200);
+    const receiptStart = (await receiptStartResponse.json()) as {
+      editorConfigUrl?: string;
+      receiptUrl?: string;
+      response?: { id?: string; status?: string };
+      submissionId?: string;
+    };
+    expect(receiptStart).toMatchObject({
+      receiptUrl: `/receipt/${submitBody.submissionId}`,
+      response: { id: responseId, status: "submitted" },
+      submissionId: submitBody.submissionId,
+    });
+    expect(receiptStart.editorConfigUrl).toBeUndefined();
+  }
+  const readReceipt = async () => {
+    const receiptResponse = await app.handle(
+      new Request(
+        `http://test.local/api/submissions/${submitBody.submissionId}/data`,
+        { headers: { Authorization: `Bearer ${userBearer}` } }
+      )
+    );
+    expect(receiptResponse.status).toBe(200);
+    return (await receiptResponse.json()) as { newRoundAvailable?: boolean };
+  };
+  const receiptData = await readReceipt();
+  expect(receiptData.newRoundAvailable).toBe(true);
+  expect(
+    await prisma.response.findUniqueOrThrow({
+      select: { status: true },
+      where: { id: responseId },
+    })
+  ).toEqual({ status: "submitted" });
   const submittedStartResponse = await app.handle(
     new Request(`http://test.local/api/forms/${publicId}/start`, {
-      headers: { Authorization: `Bearer ${userBearer}` },
+      body: JSON.stringify({ newRound: true }),
+      headers: {
+        Authorization: `Bearer ${userBearer}`,
+        "Content-Type": "application/json",
+      },
       method: "POST",
     })
   );
@@ -248,8 +292,8 @@ export const runNativeResubmit = async (
     response?: { id?: string; status?: string };
     submissionId?: string;
   };
-  // Resubmitting the same form reopens the SAME Response for editing
-  // (seeded from the latest Submission) instead of handing back a receipt.
+  // An explicit new round reopens the SAME Response for editing
+  // (seeded from the latest Submission for DOCX) instead of a receipt.
   expect(submittedStart.submissionId).toBeUndefined();
   expect(submittedStart.fillMethod).toBe("native");
   expect(submittedStart.response?.id).toBe(responseId);
@@ -270,4 +314,6 @@ export const runNativeResubmit = async (
       full_name: "Trusted\nPrefill",
     },
   });
+  const reopenedReceipt = await readReceipt();
+  expect(reopenedReceipt.newRoundAvailable).toBe(false);
 };

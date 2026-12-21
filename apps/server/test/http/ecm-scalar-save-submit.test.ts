@@ -1655,9 +1655,14 @@ test("template same-name Correction retains protected history with distinct rece
   expect(received.length).toBe(uploads + 1);
 });
 
+// Every caller opens the next round after a Submission, which needs newRound.
 const startRequest = (owner: Fixture) =>
   new Request(`http://test.local/api/forms/${owner.form.publicId}/start`, {
-    headers: { Authorization: `Bearer ${owner.bearer}` },
+    body: JSON.stringify({ newRound: true }),
+    headers: {
+      Authorization: `Bearer ${owner.bearer}`,
+      "Content-Type": "application/json",
+    },
     method: "POST",
   });
 
@@ -2370,7 +2375,11 @@ test("Correction validates reason, required physical slots and eligibility befor
   expect(received.length).toBe(uploads);
   const reopened = await app.handle(
     new Request(`http://test.local/api/forms/${owner.form.publicId}/start`, {
-      headers: { Authorization: `Bearer ${owner.bearer}` },
+      body: JSON.stringify({ newRound: true }),
+      headers: {
+        Authorization: `Bearer ${owner.bearer}`,
+        "Content-Type": "application/json",
+      },
       method: "POST",
     })
   );
@@ -3015,7 +3024,11 @@ test("new XLSX round uses Published Template without copying old answers or file
   const uploads = received.length;
   const reopened = await app.handle(
     new Request(`http://test.local/api/forms/${owner.form.publicId}/start`, {
-      headers: { Authorization: `Bearer ${owner.bearer}` },
+      body: JSON.stringify({ newRound: true }),
+      headers: {
+        Authorization: `Bearer ${owner.bearer}`,
+        "Content-Type": "application/json",
+      },
       method: "POST",
     })
   );
@@ -7263,7 +7276,11 @@ test("owner discard of a reopened Draft preserves Submission and Correction hist
   expect(corrected.status).toBe("completed");
   const reopened = await app.handle(
     new Request(`http://test.local/api/forms/${owner.form.publicId}/start`, {
-      headers: { Authorization: `Bearer ${owner.bearer}` },
+      body: JSON.stringify({ newRound: true }),
+      headers: {
+        Authorization: `Bearer ${owner.bearer}`,
+        "Content-Type": "application/json",
+      },
       method: "POST",
     })
   );
@@ -8405,7 +8422,11 @@ test("template direct Submit keeps same-number scalar/table receipts and origina
         new Request(
           `http://test.local/api/forms/${owner.form.publicId}/start`,
           {
-            headers: { Authorization: `Bearer ${owner.bearer}` },
+            body: JSON.stringify({ newRound: true }),
+            headers: {
+              Authorization: `Bearer ${owner.bearer}`,
+              "Content-Type": "application/json",
+            },
             method: "POST",
           }
         )

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LegacySsoSwitchButton } from "@/components/legacy-sso-switch-button";
 import { ListPagination } from "@/components/list-pagination";
 import { NativeForm } from "@/components/native-form";
@@ -140,7 +141,6 @@ const FillRoute = () => {
   const [nativeSaving, setNativeSaving] = useState(false);
   const [editorCommandReady, setEditorCommandReady] = useState(false);
   const [editorRevision, setEditorRevision] = useState(0);
-  const [editorOpeningRevision, setEditorOpeningRevision] = useState(0);
   const [activeResponseId, setActiveResponseId] = useState(responseId);
   const [loading, setLoading] = useState(true);
   const [startBusy, setStartBusy] = useState(false);
@@ -150,8 +150,9 @@ const FillRoute = () => {
   const [operationError, setOperationError] = useState<string | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [nextEntry, setNextEntry] = useState<"opening" | "failed" | null>(null);
-  const nextEntryRef = useRef<typeof nextEntry>(null);
+  const [submitConfirmation, setSubmitConfirmation] = useState(false);
+  const [draftSavedDialog, setDraftSavedDialog] = useState(false);
+  const directDraftSaveRef = useRef(false);
   const [dirty, setDirty] = useState(false);
   const [exitIntent, setExitIntent] = useState<ExitIntent | null>(null);
   const [saveBeforeExit, setSaveBeforeExit] = useState(false);
@@ -185,7 +186,6 @@ const FillRoute = () => {
       items: submissionHistory,
       page: historyPage,
     });
-  const [submissionHistoryRequest, setSubmissionHistoryRequest] = useState(0);
   const [exportingSubmissions, setExportingSubmissions] = useState(false);
   const startErrorRef = useRef<HTMLDivElement>(null);
   const exitDialogRef = useRef<HTMLDialogElement>(null);
@@ -415,7 +415,7 @@ const FillRoute = () => {
     return () => {
       cancelled = true;
     };
-  }, [publicId, showSubmissionHistory, submissionHistoryRequest, user]);
+  }, [publicId, showSubmissionHistory, user]);
   const handleExportSubmissions = async () => {
     setExportingSubmissions(true);
     setError(null);
@@ -434,42 +434,16 @@ const FillRoute = () => {
     reauthResolverRef.current?.(allowed);
     reauthResolverRef.current = null;
   };
-  const updateNextEntry = (state: typeof nextEntry) => {
-    nextEntryRef.current = state;
-    setNextEntry(state);
-  };
-  const reopenOnlyOfficeResponseForNewEntry = async (): Promise<void> => {
-    if (nextEntryRef.current === "opening") {
-      return;
-    }
-    updateNextEntry("opening");
-    try {
-      const result = await apiPost<{
-        editorConfigUrl?: string;
-        fillMethod: FillMethod;
-        response?: { id: string };
-      }>(`/api/forms/${publicId}/start`, {
-        responseId: activeResponseId,
-      });
-      if (result.fillMethod !== "onlyoffice" || !result.editorConfigUrl) {
-        throw new Error("Document editor configuration is unavailable");
-      }
-      setEditorCommandReady(false);
-      setActiveResponseId(result.response?.id ?? activeResponseId);
-      setEditorConfigUrl(result.editorConfigUrl);
-      // A new entry needs a fresh catalog scope even if it reuses the lease.
-      setEditorOpeningRevision((value) => value + 1);
-      setEditorRevision((value) => value + 1);
-      updateNextEntry(null);
-    } catch {
-      updateNextEntry("failed");
-    }
+  const showSubmittedReceipt = async (submissionId: string): Promise<void> => {
+    // A Submission stays readable; only an explicit new round reopens editing.
+    allowNavigationRef.current = true;
+    await navigate({
+      params: { submissionId },
+      to: "/receipt/$submissionId",
+    });
   };
   // oxlint-disable-next-line complexity -- Applies bridge updates, operation state, and save/export transitions.
   const handleBridgeMessage = async (message: EditorBridgeMessage) => {
-    if (nextEntryRef.current) {
-      return;
-    }
     if (message.type === "dirty-state") {
       setDirty(message.dirty);
       return;
@@ -504,6 +478,7 @@ const FillRoute = () => {
         : null
     );
     if (status === "failed") {
+      directDraftSaveRef.current = false;
       if (message.action === "save-draft") {
         exportSaveResolverRef.current?.reject(new DraftSaveError());
         exportSaveResolverRef.current = null;
@@ -531,8 +506,11 @@ const FillRoute = () => {
     const hasLaterChanges =
       message.hasPendingAttachments === true ||
       message.hasUnsavedDocumentChanges === true;
+    const submittedId = message.operation?.result?.submissionId;
     const confirmedSubmission =
-      message.action === "submit" && message.operation?.result?.submissionId;
+      message.action === "submit" && typeof submittedId === "string"
+        ? submittedId
+        : null;
     if (confirmedSubmission) {
       setError(null);
       setOperationError(null);
@@ -560,7 +538,7 @@ const FillRoute = () => {
     if (confirmedSubmission) {
       setEditorUnresolved(false);
       setOperation(null);
-      await reopenOnlyOfficeResponseForNewEntry();
+      await showSubmittedReceipt(confirmedSubmission);
       return;
     }
 
@@ -575,7 +553,11 @@ const FillRoute = () => {
     let successMessage = "ดำเนินการกับเอกสารเรียบร้อยแล้ว";
     if (message.action === "save-draft") {
       successMessage = "บันทึกฉบับร่างคำตอบแล้ว";
+      if (directDraftSaveRef.current && !recoveredCheckpoint) {
+        setDraftSavedDialog(true);
+      }
     }
+    directDraftSaveRef.current = false;
     if (recoveredCheckpoint) {
       successMessage =
         "ตรวจผลการบันทึกฉบับร่างรอบก่อนสำเร็จแล้ว หากต้องการส่งคำตอบ กรุณากดส่งอีกครั้ง";
@@ -649,35 +631,6 @@ const FillRoute = () => {
     setOperationError(null);
   };
 
-  const reopenNativeResponseForNewEntry = async (): Promise<void> => {
-    const result = await apiPost<{
-      editorConfigUrl?: string;
-      fillMethod: FillMethod;
-      response?: { id: string };
-    }>(`/api/forms/${publicId}/start`, {
-      responseId: activeResponseId,
-    });
-    if (result.fillMethod !== "native" || !result.editorConfigUrl) {
-      throw new Error("Native form configuration is unavailable");
-    }
-    const config = await apiGet<
-      NativeEditorConfig | { fillMethod: "onlyoffice" }
-    >(result.editorConfigUrl);
-    setActiveResponseId(result.response?.id ?? activeResponseId);
-    setNativePictureFiles({});
-    setPictureInputKey((key) => key + 1);
-    if (config.fillMethod === "native") {
-      setNativeConfig(config);
-      setNativeValues(nativeValuesFromConfig(config));
-    } else {
-      setNativeConfig(null);
-      setNativeValues({});
-    }
-    setEditorConfigUrl(result.editorConfigUrl);
-    setDirty(false);
-    setOperationError(null);
-  };
-
   const finishNativeSaveExit = async (): Promise<void> => {
     const intent = exitIntent;
     setSaveBeforeExit(false);
@@ -705,13 +658,14 @@ const FillRoute = () => {
       if (typeof submissionId !== "string") {
         throw new TypeError("The submitted receipt is unavailable");
       }
-      await reopenNativeResponseForNewEntry();
-      setSubmissionHistoryRequest((value) => value + 1);
-      setSuccess("ส่งแบบฟอร์มเรียบร้อยแล้ว คุณสามารถกรอกคำตอบใหม่ได้ทันที");
+      await showSubmittedReceipt(submissionId);
       return;
     }
     await refreshNativeResponse(configUrl);
     setSuccess(draftSaveSuccessMessage(options.exportFormat));
+    if (!(options.exportFormat || options.exitAfterSave)) {
+      setDraftSavedDialog(true);
+    }
     if (options.exportFormat) {
       await downloadDraftArtifact(savedResponseId, options.exportFormat);
       setExportAfterSave(null);
@@ -855,7 +809,6 @@ const FillRoute = () => {
   const downloadingWorkbook = workbookDownloadPhase !== null;
   const capturingWorkbook = workbookDownloadPhase === "capturing";
   const editorActionDisabled =
-    nextEntry !== null ||
     !editorCommandReady ||
     saveFlowBusy ||
     editorUnresolved ||
@@ -877,7 +830,6 @@ const FillRoute = () => {
   const saveAndExit = () => {
     if (
       !activeResponseId ||
-      nextEntryRef.current ||
       saveFlowBusy ||
       workbookDownloadRef.current?.capturing
     ) {
@@ -899,12 +851,7 @@ const FillRoute = () => {
     setSaveRequest((value) => value + 1);
   };
   const saveAndExport = (format: ExportFormat) => {
-    if (
-      !activeResponseId ||
-      nextEntryRef.current ||
-      saveFlowBusy ||
-      exportSaveResolverRef.current
-    ) {
+    if (!activeResponseId || saveFlowBusy || exportSaveResolverRef.current) {
       return;
     }
     if (nativeConfig) {
@@ -954,7 +901,6 @@ const FillRoute = () => {
     if (
       !capture ||
       !activeResponseId ||
-      nextEntryRef.current ||
       editorActionDisabled ||
       workbookDownloadRef.current
     ) {
@@ -1017,7 +963,6 @@ const FillRoute = () => {
   };
   const runSpreadsheetAction = (action: "save-draft" | "submit") => {
     if (
-      nextEntryRef.current ||
       editorActionInFlightRef.current ||
       editorActionDisabled ||
       !activeResponseId ||
@@ -1031,6 +976,24 @@ const FillRoute = () => {
     setOperation({ id: "editor-action", status: "pending" });
     setEditorAction(action);
     setSaveRequest((value) => value + 1);
+  };
+  const requestSubmit = () => {
+    setSubmitConfirmation(true);
+  };
+  const confirmSubmit = () => {
+    setSubmitConfirmation(false);
+    if (nativeConfig) {
+      void saveNativeResponse("submit");
+      return;
+    }
+    runSpreadsheetAction("submit");
+  };
+  const saveDraftDirectly = () => {
+    if (editorActionDisabled || editorActionInFlightRef.current) {
+      return;
+    }
+    directDraftSaveRef.current = true;
+    runSpreadsheetAction("save-draft");
   };
   const cancelExit = () => {
     navigationBlockerRef.current?.reset();
@@ -1094,7 +1057,7 @@ const FillRoute = () => {
           <Button
             type="button"
             onClick={saveAndExit}
-            disabled={nextEntry !== null || saveFlowBusy || capturingWorkbook}
+            disabled={saveFlowBusy || capturingWorkbook}
           >
             {saveBeforeExit ? <Spinner /> : null}
             {saveBeforeExit ? "กำลังบันทึก…" : "บันทึกแล้วออก"}
@@ -1116,6 +1079,21 @@ const FillRoute = () => {
   return (
     <div className="min-h-screen bg-[var(--canvas)]">
       {exitPrompt}
+      <ConfirmDialog
+        cancelLabel="ยกเลิก"
+        confirmLabel="ยืนยัน"
+        description="แบบฟอร์มของท่านจะถูกส่งไปที่ ส.กทอ. หากส่งแล้วจะไม่สามารถแก้ไขคำตอบในฟอร์มนี้ได้"
+        onCancel={() => setSubmitConfirmation(false)}
+        onConfirm={confirmSubmit}
+        open={submitConfirmation}
+        title="ยืนยันการส่งคำตอบ"
+      />
+      <ConfirmDialog
+        cancelLabel="ปิด"
+        onCancel={() => setDraftSavedDialog(false)}
+        open={draftSavedDialog}
+        title="บันทึกฉบับร่างสำเร็จ"
+      />
 
       <header className="border-b border-[var(--line)] bg-[var(--paper)]">
         <div className="mx-auto flex max-w-[1240px] items-center justify-between px-5 py-4 lg:px-8">
@@ -1198,23 +1176,6 @@ const FillRoute = () => {
             </Notice>
           </div>
         ) : null}
-        {nextEntry === "opening" ? (
-          <div className="mb-4">
-            <Notice>กำลังเปิดคำตอบใหม่…</Notice>
-          </div>
-        ) : null}
-        {nextEntry === "failed" ? (
-          <div className="mb-4 space-y-3">
-            <Notice tone="danger">เปิดคำตอบใหม่ไม่สำเร็จ กรุณาลองใหม่</Notice>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={reopenOnlyOfficeResponseForNewEntry}
-            >
-              ลองเปิดคำตอบใหม่
-            </Button>
-          </div>
-        ) : null}
         {operationBusy || nativeSaving ? (
           <div className="mb-4">
             <Notice>
@@ -1269,7 +1230,7 @@ const FillRoute = () => {
               onExportDocx={() => saveAndExport("docx")}
               onExportPdf={() => saveAndExport("pdf")}
               onSave={() => saveNativeResponse("save-draft")}
-              onSubmit={() => saveNativeResponse("submit")}
+              onSubmit={requestSubmit}
             />
             {showSubmissionHistory ? (
               <div className="mt-6 overflow-hidden rounded-[10px] border border-[var(--line)] bg-[var(--paper)]">
@@ -1352,59 +1313,48 @@ const FillRoute = () => {
             ) : null}
           </>
         ) : (
-          <div hidden={nextEntry !== null}>
-            {form.documentKind === "xlsx" ? null : (
-              <div className="mb-4 rounded-[10px] border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-4 py-3 text-sm text-[var(--ink)]">
-                <strong>ใช้แท็บ Form ในตัวแก้ไขเอกสาร</strong>{" "}
-                เพื่อเลือกบันทึกฉบับร่างหรือส่งคำตอบ ระบบจะแสดงความคืบหน้าที่นี่
-              </div>
-            )}
+          <div>
             <div className="mb-4 flex flex-wrap items-center justify-end gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-              {form.documentKind === "xlsx" ? (
-                <>
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={saveDraftDirectly}
+                  disabled={editorActionDisabled}
+                >
+                  บันทึกฉบับร่าง
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={requestSubmit}
+                  disabled={editorActionDisabled}
+                >
+                  ส่งคำตอบ
+                </Button>
+                {editorUnresolved ? (
                   <Button
                     type="button"
                     variant="secondary"
-                    size="sm"
-                    onClick={() => runSpreadsheetAction("save-draft")}
-                    disabled={editorActionDisabled}
+                    disabled={!editorCommandReady || saveFlowBusy}
+                    onClick={() => {
+                      if (editorActionInFlightRef.current) {
+                        return;
+                      }
+                      editorActionInFlightRef.current = true;
+                      setOperation({
+                        id: "editor-action",
+                        status: "pending",
+                      });
+                      setEditorAction("save-draft");
+                      setSaveRequest((value) => value + 1);
+                    }}
                   >
-                    บันทึกฉบับร่าง
+                    ตรวจผลคำขอเดิม
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => runSpreadsheetAction("submit")}
-                    disabled={editorActionDisabled}
-                  >
-                    ส่งคำตอบ
-                  </Button>
-                  {editorUnresolved ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={!editorCommandReady || saveFlowBusy}
-                      onClick={() => {
-                        if (
-                          nextEntryRef.current ||
-                          editorActionInFlightRef.current
-                        ) {
-                          return;
-                        }
-                        editorActionInFlightRef.current = true;
-                        setOperation({
-                          id: "editor-action",
-                          status: "pending",
-                        });
-                        setEditorAction("save-draft");
-                        setSaveRequest((value) => value + 1);
-                      }}
-                    >
-                      ตรวจผลคำขอเดิม
-                    </Button>
-                  ) : null}
-                </>
-              ) : null}
+                ) : null}
+              </>
               <Button
                 type="button"
                 variant="secondary"
@@ -1445,13 +1395,8 @@ const FillRoute = () => {
                 }
                 configUrl={editorConfigUrl ?? undefined}
                 onBridgeMessage={handleBridgeMessage}
-                onDirtyChange={(value) => {
-                  if (!nextEntryRef.current) {
-                    setDirty(value);
-                  }
-                }}
+                onDirtyChange={setDirty}
                 onCommandReadyChange={setEditorCommandReady}
-                openingRevision={editorOpeningRevision}
                 revision={editorRevision}
                 saveAction={editorAction}
                 saveRequest={saveRequest}

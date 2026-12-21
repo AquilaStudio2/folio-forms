@@ -216,6 +216,9 @@ describe("Excel response actions", () => {
       ).toBeDisabled();
 
       await userEvent.click(screen.getByRole("button", { name: label }));
+      if (action === "submit") {
+        await userEvent.click(screen.getByRole("button", { name: "ยืนยัน" }));
+      }
       expect(screen.getByTestId("editor")).toHaveAttribute("data-request", "1");
       expect(screen.getByTestId("editor")).toHaveAttribute(
         "data-action",
@@ -374,6 +377,14 @@ describe("Excel response actions", () => {
     const submit = await screen.findByRole("button", { name: "ส่งคำตอบ" });
     await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
+    const confirmation = screen.getByRole("dialog", {
+      name: "ยืนยันการส่งคำตอบ",
+    });
+    expect(confirmation).toHaveTextContent(
+      "แบบฟอร์มของท่านจะถูกส่งไปที่ ส.กทอ. หากส่งแล้วจะไม่สามารถแก้ไขคำตอบในฟอร์มนี้ได้"
+    );
+    expect(screen.getByTestId("editor")).toHaveAttribute("data-request", "0");
+    fireEvent.click(screen.getByRole("button", { name: "ยืนยัน" }));
     await waitFor(() =>
       expect(screen.getByTestId("editor")).toHaveAttribute(
         "data-action",
@@ -383,24 +394,43 @@ describe("Excel response actions", () => {
     expect(screen.getByTestId("editor")).toHaveAttribute("data-request", "1");
     expect(screen.getByRole("button", { name: "ส่งคำตอบ" })).toBeDisabled();
   });
+  it("keeps the workbook unsent when submit confirmation is canceled", async () => {
+    mount();
+    const submit = await waitForEditorAction("ส่งคำตอบ");
+    await userEvent.click(submit);
+    await userEvent.click(screen.getByRole("button", { name: "ยกเลิก" }));
+    expect(
+      screen.queryByRole("dialog", { name: "ยืนยันการส่งคำตอบ" })
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("editor")).toHaveAttribute("data-request", "0");
+    expect(submit).toBeEnabled();
+  });
+  it("acknowledges a direct draft save in a dialog", async () => {
+    mount();
+    await userEvent.click(await waitForEditorAction("บันทึกฉบับร่าง"));
+    await act(async () => {
+      await bridge.onMessage?.({
+        action: "save-draft",
+        bridgeId: "test-bridge",
+        operation: { result: { documentKey: "saved-document" } },
+        operationId: "saved",
+        source: "form-bridge",
+        status: "completed",
+        type: "operation",
+      });
+    });
+    const saved = screen.getByRole("dialog", { name: "บันทึกฉบับร่างสำเร็จ" });
+    expect(saved).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "ปิด" }));
+    expect(
+      screen.queryByRole("dialog", { name: "บันทึกฉบับร่างสำเร็จ" })
+    ).not.toBeInTheDocument();
+  });
 });
 
-it("starts a new catalog opening only after the existing submit-to-new-entry transition", async () => {
+it("shows the submitted receipt instead of starting another round", async () => {
   mount();
   await screen.findByTestId("editor");
-  expect(screen.getByTestId("editor")).toHaveAttribute("data-opening", "0");
-  await act(async () => {
-    await bridge.onMessage?.({
-      action: "save-draft",
-      bridgeId: "test-bridge",
-      operation: { result: { documentKey: "saved-document" } },
-      operationId: "saved",
-      source: "form-bridge",
-      status: "completed",
-      type: "operation",
-    });
-  });
-  expect(screen.getByTestId("editor")).toHaveAttribute("data-opening", "0");
   await act(async () => {
     await bridge.onMessage?.({
       action: "submit",
@@ -412,74 +442,16 @@ it("starts a new catalog opening only after the existing submit-to-new-entry tra
       type: "operation",
     });
   });
-  await waitFor(() =>
-    expect(screen.getByTestId("editor")).toHaveAttribute("data-opening", "1")
-  );
-});
-
-it("acknowledges a confirmed submission before opening the next entry and retries only start", async () => {
-  const initial = {
-    editorConfigUrl: "/editor-config",
-    fillMethod: "onlyoffice",
-    response: { id: "response" },
-  };
-  const opening = createDeferred<Response>();
-  const start = vi
-    .fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json(initial))
-    .mockReturnValueOnce(opening.promise)
-    .mockResolvedValueOnce(
-      Response.json({
-        ...initial,
-        editorConfigUrl: "/fresh-editor-config",
-        response: { id: "next-response" },
-      })
-    );
-  mount(undefined, start);
-
-  const submit = await waitForEditorAction("ส่งคำตอบ");
-  await userEvent.click(submit);
-  const completed = {
-    action: "submit",
-    bridgeId: "test-bridge",
-    operation: { result: { submissionId: "immutable-submission" } },
-    operationId: "submitted",
-    source: "form-bridge",
-    status: "completed",
-    type: "operation",
-  } as const;
-  let handling: Promise<void> | undefined;
-  act(() => {
-    handling = bridge.onMessage?.(completed);
+  expect(navigation.navigate).toHaveBeenCalledWith({
+    params: { submissionId: "immutable-submission" },
+    to: "/receipt/$submissionId",
   });
-  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
-  expect(screen.getByTestId("editor")).not.toBeVisible();
-
-  await act(async () => {
-    opening.resolve(new Response(null, { status: 503 }));
-    await handling;
-  });
-  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
-  expect(screen.getByRole("alert")).toHaveTextContent("เปิดคำตอบใหม่");
+  expect(screen.getByTestId("editor")).toHaveAttribute("data-opening", "0");
   expect(
-    screen.queryByRole("button", { name: "ส่งคำตอบ" })
-  ).not.toBeInTheDocument();
-
-  const callsBeforeRetry = vi.mocked(fetch).mock.calls.length;
-  await userEvent.click(screen.getByRole("button", { name: "ลองเปิดคำตอบใหม่" }));
-  expect(await screen.findByTestId("editor")).toHaveAttribute(
-    "data-opening",
-    "1"
-  );
-  await waitForEditorAction("ส่งคำตอบ");
-  expect(screen.getByText(/ส่งแบบฟอร์มเรียบร้อยแล้ว/u)).toBeVisible();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(vi.mocked(fetch).mock.calls.slice(callsBeforeRetry)).toEqual([
-    [
-      expect.stringMatching(/\/api\/forms\/excel\/start$/u),
-      expect.objectContaining({ method: "POST" }),
-    ],
-  ]);
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/start"))
+  ).toHaveLength(1);
 });
 
 it("keeps later workbook edits when the earlier submission is confirmed", async () => {
@@ -501,6 +473,7 @@ it("keeps later workbook edits when the earlier submission is confirmed", async 
   expect(screen.getByText(/สถานะ: มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก/u)).toBeVisible();
   expect(editor).toBeVisible();
   expect(editor).toHaveAttribute("data-opening", "0");
+  expect(navigation.navigate).not.toHaveBeenCalled();
   expect(
     vi
       .mocked(fetch)

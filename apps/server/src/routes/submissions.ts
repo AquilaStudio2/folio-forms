@@ -1,4 +1,10 @@
-import { AuditOutcome, FieldType, prisma } from "@onlyoffice/db";
+import {
+  AuditOutcome,
+  FieldType,
+  FormStatus,
+  ResponseStatus,
+  prisma,
+} from "@onlyoffice/db";
 // oxlint-disable func-style prefer-destructuring no-await-in-loop no-use-before-define no-nested-ternary complexity no-shadow -- Route modules keep declaration order and sequential persistence invariants.
 import type { Elysia } from "elysia";
 
@@ -68,6 +74,19 @@ export function registerSubmissionRoutes(
         targetType: selected.correction ? "correction" : "submission",
       });
       const manifestFields = await receiptManifestFields(submission);
+      // The owner starts the next round from the latest receipt; reopening
+      // the fill page alone keeps showing this Submission read-only.
+      const latestSubmission =
+        identity.role !== "viewer" &&
+        submission.userId === identity.id &&
+        submission.response.status === ResponseStatus.submitted &&
+        submission.form.status === FormStatus.published
+          ? await prisma.submission.findFirst({
+              orderBy: { createdAt: "desc" },
+              select: { id: true },
+              where: { responseId: submission.responseId },
+            })
+          : null;
       return {
         correction: selected.correction
           ? {
@@ -79,6 +98,7 @@ export function registerSubmissionRoutes(
         data: selected.data,
         documentKind: submission.form.documentKind,
         fields: manifestFields.map(receiptField),
+        newRoundAvailable: latestSubmission?.id === submission.id,
         returnUrl: prefillReturnUrl,
         revision: selected.revision,
         spreadsheetContract:

@@ -132,15 +132,13 @@ function toolbarActionsForMode(mode) {
     case ACTIONS.TEMPLATE_EDIT: {
       return [ACTIONS.SAVE_TEMPLATE, ACTIONS.PUBLISH];
     }
+    // Response Save Draft and Submit run from the fill page, which confirms
+    // Submit before sending the command through the bridge.
     case ACTIONS.FILL:
-    case ACTIONS.DRAFT: {
-      return [ACTIONS.SAVE_DRAFT, ACTIONS.SUBMIT];
-    }
+    case ACTIONS.DRAFT:
+    case ACTIONS.SUBMIT:
     case ACTIONS.CORRECTION: {
       return [];
-    }
-    case ACTIONS.SUBMIT: {
-      return [ACTIONS.SUBMIT];
     }
     default: {
       return [];
@@ -418,7 +416,12 @@ function initializePlugin() {
   if (actions.length) {
     addToolbarMenuItems(actions);
     attachToolbarHandlers(actions);
-  } else if (runtimeOptions.action === ACTIONS.CORRECTION) {
+  } else if (
+    runtimeOptions.action === ACTIONS.CORRECTION ||
+    runtimeOptions.action === ACTIONS.FILL ||
+    runtimeOptions.action === ACTIONS.DRAFT ||
+    runtimeOptions.action === ACTIONS.SUBMIT
+  ) {
     setStatus("พร้อมแก้ไขเฉพาะช่องกรอก", "success");
   } else {
     setStatus("ไม่พบการทำงานของฟอร์มที่รองรับ", "error");

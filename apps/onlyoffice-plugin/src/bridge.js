@@ -517,7 +517,6 @@ export function createBridge(options, office, callbacks) {
             message.action === ACTIONS.PUBLISH)
         ) &&
         !(
-          options.documentKind === "xlsx" &&
           message.action === ACTIONS.SUBMIT &&
           (options.action === ACTIONS.FILL || options.action === ACTIONS.DRAFT)
         )
