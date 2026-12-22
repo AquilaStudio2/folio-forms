@@ -20,6 +20,7 @@ import {
 } from "../forms/spreadsheet-fields";
 import { fail } from "../http/errors";
 import { jsonRecord, validateId } from "../http/input";
+import { readOnlyViewerConfig } from "../onlyoffice";
 import { deleteSubmissionData } from "../responses/deletion";
 import {
   submissionSummary,
@@ -74,8 +75,8 @@ export function registerSubmissionRoutes(
         targetType: selected.correction ? "correction" : "submission",
       });
       const manifestFields = await receiptManifestFields(submission);
-      // The owner starts the next round from the latest receipt; reopening
-      // the fill page alone keeps showing this Submission read-only.
+      // The owner starts the next round from the fill page, which otherwise
+      // keeps showing this latest Submission read-only.
       const latestSubmission =
         identity.role !== "viewer" &&
         submission.userId === identity.id &&
@@ -262,6 +263,47 @@ export function registerSubmissionRoutes(
         },
       });
     })
+    .get(
+      "/api/submissions/:id/viewer-config",
+      async ({ request, params, query }) => {
+        const identity = await requireIdentity(request);
+        validateId(params.id, "Submission");
+        const submission = await findSubmissionWithRevisions(params.id, true);
+        if (!submission) {
+          fail(404, "not_found", "Submission was not found");
+        }
+        canReadSubmission(identity, submission);
+        const selected = selectedSubmissionRevision(
+          submission,
+          revisionSelector(query.revision)
+        );
+        if (!(await objectExists(selected.objectKey))) {
+          fail(
+            409,
+            "document_unavailable",
+            "Submission document is unavailable"
+          );
+        }
+        await createResponseAudit({
+          action: selected.correction ? "view_correction" : "view_response",
+          actorId: identity.id,
+          outcome: AuditOutcome.success,
+          safeMetadata: { revision: selected.revision, state: "submitted" },
+          targetId: selected.correction?.id ?? submission.id,
+          targetType: selected.correction ? "correction" : "submission",
+        });
+        return readOnlyViewerConfig(
+          selected.documentKey,
+          submission.form.publicId,
+          { id: identity.id, name: identity.name },
+          submission.form.documentKind,
+          {
+            objectKey: selected.objectKey,
+            publishedTemplateId: submission.response.publishedTemplateId,
+          }
+        );
+      }
+    )
     .get("/api/submissions/:id/:format", async ({ request, params, query }) => {
       if (params.format !== "docx" && params.format !== "xlsx") {
         fail(404, "not_found", "Submission export was not found");

@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentType, Ref } from "react";
@@ -45,6 +46,8 @@ vi.mock("@tanstack/react-router", async (original) => ({
 vi.mock("@/components/onlyoffice-editor", () => ({
   OnlyOfficeEditor: ({
     captureWorkbookRef,
+    configUrl,
+    readOnly,
     saveAction,
     saveRequest,
     onCommandReadyChange,
@@ -53,21 +56,25 @@ vi.mock("@/components/onlyoffice-editor", () => ({
     onBridgeMessage,
   }: {
     captureWorkbookRef?: Ref<() => Promise<unknown>>;
+    configUrl?: string;
+    readOnly?: boolean;
     openingRevision?: number;
     onBridgeMessage: (message: EditorBridgeMessage) => Promise<void>;
     onDirtyChange: (dirty: boolean) => void;
     saveAction: string;
     saveRequest: number;
-    onCommandReadyChange: (ready: boolean) => void;
+    onCommandReadyChange?: (ready: boolean) => void;
   }) => {
     bridge.onMessage = onBridgeMessage;
     bridge.onDirtyChange = onDirtyChange;
     useImperativeHandle(captureWorkbookRef, () => bridge.captureWorkbook, []);
     useEffect(
-      () => onCommandReadyChange(auth.commandReady),
+      () => onCommandReadyChange?.(auth.commandReady),
       [onCommandReadyChange, openingRevision]
     );
-    return (
+    return readOnly ? (
+      <div data-config={configUrl} data-testid="submitted-document" />
+    ) : (
       <div
         data-testid="editor"
         data-opening={openingRevision}
@@ -421,6 +428,9 @@ describe("Excel response actions", () => {
     });
     const saved = screen.getByRole("dialog", { name: "บันทึกฉบับร่างสำเร็จ" });
     expect(saved).toBeVisible();
+    expect(saved).toHaveAccessibleDescription(
+      "ระบบได้บันทึกข้อมูลฉบับร่างของท่านเรียบร้อยแล้ว"
+    );
     await userEvent.click(screen.getByRole("button", { name: "ปิด" }));
     expect(
       screen.queryByRole("dialog", { name: "บันทึกฉบับร่างสำเร็จ" })
@@ -428,30 +438,175 @@ describe("Excel response actions", () => {
   });
 });
 
-it("shows the submitted receipt instead of starting another round", async () => {
-  mount();
-  await screen.findByTestId("editor");
-  await act(async () => {
-    await bridge.onMessage?.({
-      action: "submit",
-      bridgeId: "test-bridge",
-      operation: { result: { submissionId: "immutable-submission" } },
-      operationId: "submitted",
-      source: "form-bridge",
-      status: "completed",
-      type: "operation",
+const submittedMessage: EditorBridgeMessage = {
+  action: "submit",
+  bridgeId: "test-bridge",
+  operation: { result: { submissionId: "immutable-submission" } },
+  operationId: "submitted",
+  source: "form-bridge",
+  status: "completed",
+  type: "operation",
+};
+
+const mountSubmitted = ({
+  fillMethod = "onlyoffice",
+  newRoundAvailable = true,
+  newRoundStatus = 200,
+  revision = 0,
+  submitted = true,
+}: {
+  fillMethod?: "native" | "onlyoffice";
+  newRoundAvailable?: boolean;
+  newRoundStatus?: number;
+  revision?: number;
+  submitted?: boolean;
+} = {}) => {
+  let drafting = !submitted;
+  const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/start")) {
+      if (String(init?.body).includes("newRound")) {
+        drafting = newRoundStatus === 200;
+        return Response.json({}, { status: newRoundStatus });
+      }
+      return Response.json(
+        drafting
+          ? {
+              editorConfigUrl: "/editor-config",
+              fillMethod,
+              response: { id: "response" },
+            }
+          : { fillMethod, submissionId: "immutable-submission" }
+      );
+    }
+    if (input.includes("/corrections")) {
+      return Response.json({
+        latestRevision: revision,
+        revisions: [{ data: {}, pictures: null, revision }],
+      });
+    }
+    if (input.includes("/data?")) {
+      return Response.json({
+        data: { name: "Submitted answer" },
+        documentKind: "xlsx",
+        fields: [{ label: "Name", options: [], tag: "name", type: "text" }],
+        newRoundAvailable,
+        revision,
+        spreadsheetContract: null,
+        submission: {
+          createdAt: "2026-12-01T00:00:00.000Z",
+          id: "immutable-submission",
+        },
+      });
+    }
+    return Response.json({
+      form: { documentKind: "xlsx", fillMethod, title: "Excel form" },
     });
   });
-  expect(navigation.navigate).toHaveBeenCalledWith({
-    params: { submissionId: "immutable-submission" },
-    to: "/receipt/$submissionId",
+  vi.stubGlobal("fetch", fetchMock);
+  render(<Fill />);
+  return fetchMock;
+};
+const startBodies = (fetchMock: ReturnType<typeof mountSubmitted>) =>
+  fetchMock.mock.calls
+    .filter(([url]) => url.endsWith("/start"))
+    .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+
+describe("Submitted response on the fill page", () => {
+  it("stays on the page and shows the submitted document after submit", async () => {
+    const fetchMock = mountSubmitted({ submitted: false });
+    await screen.findByTestId("editor");
+    await act(async () => {
+      await bridge.onMessage?.(submittedMessage);
+    });
+    expect(await screen.findByTestId("submitted-document")).toHaveAttribute(
+      "data-config",
+      "/api/submissions/immutable-submission/viewer-config?revision=0"
+    );
+    expect(screen.getByText("ส่งแบบฟอร์มเรียบร้อยแล้ว")).toBeVisible();
+    expect(screen.queryByTestId("editor")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "ส่งคำตอบ" })
+    ).not.toBeInTheDocument();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(startBodies(fetchMock)).toHaveLength(1);
   });
-  expect(screen.getByTestId("editor")).toHaveAttribute("data-opening", "0");
-  expect(
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).endsWith("/start"))
-  ).toHaveLength(1);
+
+  it("reopens the latest correction read-only without starting a round", async () => {
+    const fetchMock = mountSubmitted({ revision: 2 });
+    expect(await screen.findByTestId("submitted-document")).toHaveAttribute(
+      "data-config",
+      "/api/submissions/immutable-submission/viewer-config?revision=2"
+    );
+    expect(screen.getByText(/ผู้ดูแลแก้ไขครั้งที่ 2/u)).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "ดาวน์โหลด Excel" })
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "ดาวน์โหลด PDF" })).toBeEnabled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(startBodies(fetchMock)).toHaveLength(1);
+  });
+
+  it("shows native answers as read-only fields", async () => {
+    mountSubmitted({ fillMethod: "native" });
+    expect(await screen.findByText("Submitted answer")).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("submitted-document")).not.toBeInTheDocument();
+  });
+
+  it("hides the new-round action when the server does not offer it", async () => {
+    mountSubmitted({ newRoundAvailable: false });
+    await screen.findByTestId("submitted-document");
+    expect(
+      screen.queryByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("starts nothing when the new-round confirmation is canceled", async () => {
+    const fetchMock = mountSubmitted();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "ยืนยันการสร้างแบบฟอร์มใหม่",
+    });
+    expect(dialog).toHaveAccessibleDescription("ต้องการสร้างแบบฟอร์มใหม่หรือไม่?");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "ยกเลิก" })
+    );
+    expect(startBodies(fetchMock)).toHaveLength(1);
+    expect(screen.getByTestId("submitted-document")).toBeVisible();
+  });
+
+  it("opens the next draft on the same page after confirmation", async () => {
+    const fetchMock = mountSubmitted();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    );
+    await userEvent.click(screen.getByRole("button", { name: "สร้าง" }));
+    expect(await screen.findByTestId("editor")).toBeVisible();
+    expect(screen.queryByTestId("submitted-document")).not.toBeInTheDocument();
+    expect(startBodies(fetchMock)).toEqual([
+      { responseId: "response" },
+      { newRound: true },
+      { responseId: "response" },
+    ]);
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the submitted answers when the next round cannot start", async () => {
+    mountSubmitted({ newRoundStatus: 500 });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    );
+    await userEvent.click(screen.getByRole("button", { name: "สร้าง" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "สร้างแบบฟอร์มใหม่ไม่สำเร็จ กรุณาลองใหม่"
+    );
+    expect(screen.getByTestId("submitted-document")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    ).toBeEnabled();
+  });
 });
 
 it("keeps later workbook edits when the earlier submission is confirmed", async () => {

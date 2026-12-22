@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `e7b27c688b03eaf0de913c04b3afbd3a8cc2d148`
+Commit: `658e50c482d2919bb631763bc0c64c5056cde0d5`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -26,13 +26,13 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | `/admin` | `apps\web\src\routes\admin.tsx:35` |
 | `/change-password` | `apps\web\src\routes\change-password.tsx:229` |
 | `/dashboard` | `apps\web\src\routes\dashboard.tsx:427` |
-| `/forms/$publicId/fill` | `apps\web\src\routes\forms\$publicId\fill.tsx:1412` |
+| `/forms/$publicId/fill` | `apps\web\src\routes\forms\$publicId\fill.tsx:1438` |
 | `/forms/$publicId/submissions` | `apps\web\src\routes\forms\$publicId\submissions.tsx:243` |
 | `/handoff` | `apps\web\src\routes\handoff.tsx:59` |
 | `/` | `apps\web\src\routes\index.tsx:26` |
 | `/legacy-sso/confirm` | `apps\web\src\routes\legacy-sso.confirm.tsx:212` |
 | `/login` | `apps\web\src\routes\login.tsx:320` |
-| `/receipt/$submissionId` | `apps\web\src\routes\receipt\$submissionId.tsx:295` |
+| `/receipt/$submissionId` | `apps\web\src\routes\receipt\$submissionId.tsx:225` |
 
 ## API endpoints
 
@@ -136,12 +136,13 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | POST | `/api/admin/storage-templates` | `apps\server\src\routes\storage-templates.ts:89` |
 | PATCH | `/api/admin/storage-templates/:id` | `apps\server\src\routes\storage-templates.ts:101` |
 | DELETE | `/api/admin/storage-templates/:id` | `apps\server\src\routes\storage-templates.ts:129` |
-| GET | `/api/submissions/:id/data` | `apps\server\src\routes\submissions.ts:53` |
-| GET | `/api/submissions/:id/corrections` | `apps\server\src\routes\submissions.ts:123` |
-| GET | `/api/submissions/:id/json` | `apps\server\src\routes\submissions.ts:232` |
-| GET | `/api/submissions/:id/:format` | `apps\server\src\routes\submissions.ts:265` |
-| GET | `/api/submissions/:id/pdf` | `apps\server\src\routes\submissions.ts:318` |
-| DELETE | `/api/admin/submissions/:id` | `apps\server\src\routes\submissions.ts:387` |
+| GET | `/api/submissions/:id/data` | `apps\server\src\routes\submissions.ts:54` |
+| GET | `/api/submissions/:id/corrections` | `apps\server\src\routes\submissions.ts:124` |
+| GET | `/api/submissions/:id/json` | `apps\server\src\routes\submissions.ts:233` |
+| GET | `/api/submissions/:id/viewer-config` | `apps\server\src\routes\submissions.ts:266` |
+| GET | `/api/submissions/:id/:format` | `apps\server\src\routes\submissions.ts:307` |
+| GET | `/api/submissions/:id/pdf` | `apps\server\src\routes\submissions.ts:360` |
+| DELETE | `/api/admin/submissions/:id` | `apps\server\src\routes\submissions.ts:429` |
 | GET | `/health` | `apps\server\src\app.ts:179` |
 | GET | `/ready` | `apps\server\src\app.ts:180` |
 

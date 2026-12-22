@@ -6,10 +6,10 @@ flowchart TD
     fresh["ไม่มี Response: สร้าง Draft"]
     resume["draft: ใช้ไฟล์และข้อมูลเดิม"]
     busy["submitting: รอ Operation"]
-    submitted["submitted: คืนใบรับ ไม่สร้าง Draft"]
+    submitted["submitted: แสดงคำตอบที่ส่งในหน้า fill ไม่สร้าง Draft"]
     reopen["กดสร้างแบบฟอร์มใหม่แล้วยืนยัน: start newRound"]
     kind{"ชนิดเอกสารที่เปิดใหม่"}
-    docx["DOCX ใช้ Submission ล่าสุด"]
+    docx["DOCX ใช้ PublishedTemplate"]
     xlsx["XLSX ใช้ PublishedTemplate"]
     config["ขอ editor-config และ lease"]
     method{"Fill Method"}
@@ -28,8 +28,9 @@ flowchart TD
     current -->|"ไม่มี"| fresh --> config
     current -->|"draft"| resume --> config
     current -->|"submitting"| busy
-    current -->|"submitted"| submitted --> receipt
-    receipt -->|"เจ้าของเลือกเริ่มรอบใหม่"| reopen --> kind
+    current -->|"submitted"| submitted
+    submitted -->|"เจ้าของเลือกเริ่มรอบใหม่"| reopen --> kind
+    submitted -.->|"ดูใบรับหรือประวัติ"| receipt
     kind -->|"docx"| docx --> config
     kind -->|"xlsx"| xlsx --> config
     xlsx -.-> owned["จอง object key และบันทึก cleanup intent ก่อนเขียน workbook"]
@@ -50,6 +51,6 @@ flowchart TD
     submit --> operation
     operation -->|"save สำเร็จ"| config
     operation -->|"submit สำเร็จ"| history
-    history -->|"หน้า fill พาไปใบรับ อ่านอย่างเดียว"| receipt
+    history -->|"อยู่หน้าเดิม อ่านอย่างเดียว"| submitted
     native -.-> exit
     office -.-> exit

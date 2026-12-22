@@ -22,6 +22,7 @@ import { LegacySsoSwitchButton } from "@/components/legacy-sso-switch-button";
 import { ListPagination } from "@/components/list-pagination";
 import { NativeForm } from "@/components/native-form";
 import { OnlyOfficeEditor } from "@/components/onlyoffice-editor";
+import { SubmittedResponse } from "@/components/submitted-response";
 import { Button, Notice, Spinner } from "@/components/ui";
 import {
   downloadDraftArtifact,
@@ -130,6 +131,8 @@ const FillRoute = () => {
   const navigate = useNavigate();
   const [form, setForm] = useState<PublicForm | null>(null);
   const [editorConfigUrl, setEditorConfigUrl] = useState<string | null>(null);
+  // Set while the latest Submission replaces the editor on this page.
+  const [submittedId, setSubmittedId] = useState<string | null>(null);
   const [nativeConfig, setNativeConfig] = useState<NativeEditorConfig | null>(
     null
   );
@@ -237,6 +240,7 @@ const FillRoute = () => {
     setLoading(true);
     setForm(null);
     setEditorConfigUrl(null);
+    setSubmittedId(null);
     setNativeConfig(null);
     setNativeValues({});
     setNativePictureFiles({});
@@ -306,7 +310,7 @@ const FillRoute = () => {
     }
   }, [error]);
   useEffect(() => {
-    if (authLoading || !user || !form || editorConfigUrl) {
+    if (authLoading || !user || !form || editorConfigUrl || submittedId) {
       return;
     }
 
@@ -325,14 +329,14 @@ const FillRoute = () => {
         }>(`/api/forms/${publicId}/start`, {
           responseId: activeResponseId,
         });
-        if (result.submissionId) {
-          await navigate({
-            params: { submissionId: result.submissionId },
-            to: "/receipt/$submissionId",
-          });
+        if (cancelled) {
           return;
         }
-        if (cancelled) {
+        if (result.submissionId) {
+          setForm((current) =>
+            current ? { ...current, fillMethod: result.fillMethod } : current
+          );
+          setSubmittedId(result.submissionId);
           return;
         }
         if (result.fillMethod === "native" && !result.editorConfigUrl) {
@@ -385,6 +389,7 @@ const FillRoute = () => {
     form,
     publicId,
     startAttempt,
+    submittedId,
     user,
   ]);
   const showSubmissionHistory =
@@ -415,7 +420,7 @@ const FillRoute = () => {
     return () => {
       cancelled = true;
     };
-  }, [publicId, showSubmissionHistory, user]);
+  }, [publicId, showSubmissionHistory, submittedId, user]);
   const handleExportSubmissions = async () => {
     setExportingSubmissions(true);
     setError(null);
@@ -434,13 +439,21 @@ const FillRoute = () => {
     reauthResolverRef.current?.(allowed);
     reauthResolverRef.current = null;
   };
-  const showSubmittedReceipt = async (submissionId: string): Promise<void> => {
+  const showSubmission = (submissionId: string): void => {
     // A Submission stays readable; only an explicit new round reopens editing.
-    allowNavigationRef.current = true;
-    await navigate({
-      params: { submissionId },
-      to: "/receipt/$submissionId",
-    });
+    setNativeConfig(null);
+    setNativeValues({});
+    setEditorCommandReady(false);
+    setEditorConfigUrl(null);
+    setSubmittedId(submissionId);
+  };
+  const startNewRound = async (): Promise<void> => {
+    await apiPost(`/api/forms/${publicId}/start`, { newRound: true });
+    // Clearing the Submission lets the start effect open the new Draft.
+    setSuccess(null);
+    setOperation(null);
+    setOperationError(null);
+    setSubmittedId(null);
   };
   // oxlint-disable-next-line complexity -- Applies bridge updates, operation state, and save/export transitions.
   const handleBridgeMessage = async (message: EditorBridgeMessage) => {
@@ -506,10 +519,10 @@ const FillRoute = () => {
     const hasLaterChanges =
       message.hasPendingAttachments === true ||
       message.hasUnsavedDocumentChanges === true;
-    const submittedId = message.operation?.result?.submissionId;
+    const resultId = message.operation?.result?.submissionId;
     const confirmedSubmission =
-      message.action === "submit" && typeof submittedId === "string"
-        ? submittedId
+      message.action === "submit" && typeof resultId === "string"
+        ? resultId
         : null;
     if (confirmedSubmission) {
       setError(null);
@@ -538,7 +551,7 @@ const FillRoute = () => {
     if (confirmedSubmission) {
       setEditorUnresolved(false);
       setOperation(null);
-      await showSubmittedReceipt(confirmedSubmission);
+      showSubmission(confirmedSubmission);
       return;
     }
 
@@ -656,9 +669,11 @@ const FillRoute = () => {
     if (action === "submit") {
       const submissionId = completed.result?.submissionId;
       if (typeof submissionId !== "string") {
-        throw new TypeError("The submitted receipt is unavailable");
+        throw new TypeError("The submitted response is unavailable");
       }
-      await showSubmittedReceipt(submissionId);
+      setOperation(null);
+      setSuccess("ส่งแบบฟอร์มเรียบร้อยแล้ว");
+      showSubmission(submissionId);
       return;
     }
     await refreshNativeResponse(configUrl);
@@ -752,7 +767,10 @@ const FillRoute = () => {
     }`
   );
 
-  if (authLoading || loading) {
+  // Until start answers, neither the editor nor the Submission may flash.
+  const awaitingStart =
+    user && form && !error && !editorConfigUrl && !submittedId;
+  if (authLoading || loading || awaitingStart) {
     return (
       <div className="grid min-h-screen place-items-center">
         <Spinner />
@@ -1076,6 +1094,80 @@ const FillRoute = () => {
     </dialog>
   );
 
+  const submissionHistoryTable = showSubmissionHistory ? (
+    <div className="mt-6 overflow-hidden rounded-[10px] border border-[var(--line)] bg-[var(--paper)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3 text-sm font-semibold">
+        ประวัติการส่งแบบฟอร์มของคุณ
+        <Button
+          disabled={exportingSubmissions || submissionHistory.length === 0}
+          onClick={handleExportSubmissions}
+          size="sm"
+          variant="secondary"
+        >
+          <Download size={15} />
+          {exportingSubmissions ? "กำลังดาวน์โหลด…" : "ดาวน์โหลดข้อมูลที่ส่งทั้งหมด"}
+        </Button>
+      </div>
+      {submissionHistory.length === 0 ? (
+        <div className="px-4 py-6 text-center text-sm text-[var(--ink-soft)]">
+          ยังไม่มีประวัติการส่งแบบฟอร์ม
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">ประวัติการส่งแบบฟอร์มของคุณ</caption>
+            <thead className="border-b border-[var(--line)] bg-[var(--paper-soft)] text-xs uppercase tracking-[0.12em] text-[var(--ink-soft)]">
+              <tr>
+                <th className="px-4 py-3" scope="col">
+                  ลำดับ
+                </th>
+                <th className="px-4 py-3" scope="col">
+                  วันที่ส่ง
+                </th>
+                <th className="px-4 py-3" scope="col">
+                  <span className="sr-only">ดูใบรับคำตอบ</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleHistory.map((entry, index) => (
+                <tr
+                  className="border-b border-[var(--line)] last:border-0"
+                  key={entry.id}
+                >
+                  <td className="px-4 py-3 text-[var(--ink-soft)]">
+                    {submissionHistory.length -
+                      (historyPagination.page - 1) *
+                        historyPagination.pageSize -
+                      index}
+                  </td>
+                  <td className="px-4 py-3">
+                    {formatDateTime(entry.createdAt)}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <Link
+                      className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] underline-offset-4 hover:underline"
+                      params={{ submissionId: entry.id }}
+                      to="/receipt/$submissionId"
+                    >
+                      ดูใบรับคำตอบ <ArrowUpRight size={15} />
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ListPagination
+        className="border-t border-[var(--line)] px-4 py-3"
+        label="แบ่งหน้าประวัติการส่งแบบฟอร์ม"
+        pagination={historyPagination}
+        onPageChange={setHistoryPage}
+      />
+    </div>
+  ) : null;
+
   return (
     <div className="min-h-screen bg-[var(--canvas)]">
       {exitPrompt}
@@ -1090,6 +1182,7 @@ const FillRoute = () => {
       />
       <ConfirmDialog
         cancelLabel="ปิด"
+        description="ระบบได้บันทึกข้อมูลฉบับร่างของท่านเรียบร้อยแล้ว"
         onCancel={() => setDraftSavedDialog(false)}
         open={draftSavedDialog}
         title="บันทึกฉบับร่างสำเร็จ"
@@ -1127,10 +1220,13 @@ const FillRoute = () => {
               {form.title}
             </h1>
             <p className="mt-2 max-w-2xl text-[var(--ink-soft)]">
-              {form.description || "กรอกข้อมูลด้านล่าง แล้วบันทึกฉบับร่างหรือส่งแบบฟอร์ม"}
+              {form.description ||
+                (submittedId
+                  ? "คุณส่งคำตอบแล้ว ดูคำตอบล่าสุดได้ด้านล่าง"
+                  : "กรอกข้อมูลด้านล่าง แล้วบันทึกฉบับร่างหรือส่งแบบฟอร์ม")}
             </p>
           </div>
-          {nativeConfig ? (
+          {form.fillMethod === "native" ? (
             <span className="text-sm text-[var(--ink-soft)]">
               แบบฟอร์ม Native
             </span>
@@ -1188,173 +1284,102 @@ const FillRoute = () => {
             </Notice>
           </div>
         ) : null}
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-          <div className="text-sm text-[var(--ink-soft)]">
-            สถานะ: {dirty ? "มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก" : "บันทึกแล้ว"}
+        {submittedId ? null : (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
+            <div className="text-sm text-[var(--ink-soft)]">
+              สถานะ: {dirty ? "มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก" : "บันทึกแล้ว"}
+            </div>
           </div>
-        </div>
-        {nativeConfig ? (
-          <>
-            <NativeForm
-              fields={nativeConfig.fields}
-              lockedFields={nativeConfig.lockedFields}
-              operationBusy={
-                operationBusy ||
-                nativeSaving ||
-                Boolean(exportAfterSave) ||
-                saveBeforeExit
-              }
-              values={nativeValues}
-              pictures={nativeConfig.pictures}
-              pictureFiles={nativePictureFiles}
-              pictureInputKey={pictureInputKey}
-              onChange={(tag, value) => {
-                setNativeValues((current) => ({ ...current, [tag]: value }));
-                setDirty(true);
-                setOperationError(null);
-              }}
-              onPictureChange={(tag, file) => {
-                setNativePictureFiles((current) => {
-                  if (file) {
-                    return { ...current, [tag]: file };
-                  }
-                  return Object.fromEntries(
-                    Object.entries(current).filter(
-                      ([currentTag]) => currentTag !== tag
-                    )
-                  );
-                });
-                setDirty(true);
-                setOperationError(null);
-              }}
-              onExportDocx={() => saveAndExport("docx")}
-              onExportPdf={() => saveAndExport("pdf")}
-              onSave={() => saveNativeResponse("save-draft")}
-              onSubmit={requestSubmit}
-            />
-            {showSubmissionHistory ? (
-              <div className="mt-6 overflow-hidden rounded-[10px] border border-[var(--line)] bg-[var(--paper)]">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3 text-sm font-semibold">
-                  ประวัติการส่งแบบฟอร์มของคุณ
-                  <Button
-                    disabled={
-                      exportingSubmissions || submissionHistory.length === 0
-                    }
-                    onClick={handleExportSubmissions}
-                    size="sm"
-                    variant="secondary"
-                  >
-                    <Download size={15} />
-                    {exportingSubmissions
-                      ? "กำลังดาวน์โหลด…"
-                      : "ดาวน์โหลดข้อมูลที่ส่งทั้งหมด"}
-                  </Button>
-                </div>
-                {submissionHistory.length === 0 ? (
-                  <div className="px-4 py-6 text-center text-sm text-[var(--ink-soft)]">
-                    ยังไม่มีประวัติการส่งแบบฟอร์ม
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <caption className="sr-only">
-                        ประวัติการส่งแบบฟอร์มของคุณ
-                      </caption>
-                      <thead className="border-b border-[var(--line)] bg-[var(--paper-soft)] text-xs uppercase tracking-[0.12em] text-[var(--ink-soft)]">
-                        <tr>
-                          <th className="px-4 py-3" scope="col">
-                            ลำดับ
-                          </th>
-                          <th className="px-4 py-3" scope="col">
-                            วันที่ส่ง
-                          </th>
-                          <th className="px-4 py-3" scope="col">
-                            <span className="sr-only">ดูใบรับคำตอบ</span>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visibleHistory.map((entry, index) => (
-                          <tr
-                            className="border-b border-[var(--line)] last:border-0"
-                            key={entry.id}
-                          >
-                            <td className="px-4 py-3 text-[var(--ink-soft)]">
-                              {submissionHistory.length -
-                                (historyPagination.page - 1) *
-                                  historyPagination.pageSize -
-                                index}
-                            </td>
-                            <td className="px-4 py-3">
-                              {formatDateTime(entry.createdAt)}
-                            </td>
-                            <td className="px-4 py-3 text-right">
-                              <Link
-                                className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] underline-offset-4 hover:underline"
-                                params={{ submissionId: entry.id }}
-                                to="/receipt/$submissionId"
-                              >
-                                ดูใบรับคำตอบ <ArrowUpRight size={15} />
-                              </Link>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                <ListPagination
-                  className="border-t border-[var(--line)] px-4 py-3"
-                  label="แบ่งหน้าประวัติการส่งแบบฟอร์ม"
-                  pagination={historyPagination}
-                  onPageChange={setHistoryPage}
-                />
-              </div>
-            ) : null}
-          </>
-        ) : (
+        )}
+        {submittedId ? (
+          <SubmittedResponse
+            fillMethod={form.fillMethod}
+            key={submittedId}
+            onStartNewRound={startNewRound}
+            submissionId={submittedId}
+            title={form.title}
+          />
+        ) : null}
+        {!submittedId && nativeConfig ? (
+          <NativeForm
+            fields={nativeConfig.fields}
+            lockedFields={nativeConfig.lockedFields}
+            operationBusy={
+              operationBusy ||
+              nativeSaving ||
+              Boolean(exportAfterSave) ||
+              saveBeforeExit
+            }
+            values={nativeValues}
+            pictures={nativeConfig.pictures}
+            pictureFiles={nativePictureFiles}
+            pictureInputKey={pictureInputKey}
+            onChange={(tag, value) => {
+              setNativeValues((current) => ({ ...current, [tag]: value }));
+              setDirty(true);
+              setOperationError(null);
+            }}
+            onPictureChange={(tag, file) => {
+              setNativePictureFiles((current) => {
+                if (file) {
+                  return { ...current, [tag]: file };
+                }
+                return Object.fromEntries(
+                  Object.entries(current).filter(
+                    ([currentTag]) => currentTag !== tag
+                  )
+                );
+              });
+              setDirty(true);
+              setOperationError(null);
+            }}
+            onExportDocx={() => saveAndExport("docx")}
+            onExportPdf={() => saveAndExport("pdf")}
+            onSave={() => saveNativeResponse("save-draft")}
+            onSubmit={requestSubmit}
+          />
+        ) : null}
+        {submittedId || nativeConfig ? null : (
           <div>
             <div className="mb-4 flex flex-wrap items-center justify-end gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-              <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={saveDraftDirectly}
+                disabled={editorActionDisabled}
+              >
+                บันทึกฉบับร่าง
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={requestSubmit}
+                disabled={editorActionDisabled}
+              >
+                ส่งคำตอบ
+              </Button>
+              {editorUnresolved ? (
                 <Button
                   type="button"
                   variant="secondary"
-                  size="sm"
-                  onClick={saveDraftDirectly}
-                  disabled={editorActionDisabled}
+                  disabled={!editorCommandReady || saveFlowBusy}
+                  onClick={() => {
+                    if (editorActionInFlightRef.current) {
+                      return;
+                    }
+                    editorActionInFlightRef.current = true;
+                    setOperation({
+                      id: "editor-action",
+                      status: "pending",
+                    });
+                    setEditorAction("save-draft");
+                    setSaveRequest((value) => value + 1);
+                  }}
                 >
-                  บันทึกฉบับร่าง
+                  ตรวจผลคำขอเดิม
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={requestSubmit}
-                  disabled={editorActionDisabled}
-                >
-                  ส่งคำตอบ
-                </Button>
-                {editorUnresolved ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={!editorCommandReady || saveFlowBusy}
-                    onClick={() => {
-                      if (editorActionInFlightRef.current) {
-                        return;
-                      }
-                      editorActionInFlightRef.current = true;
-                      setOperation({
-                        id: "editor-action",
-                        status: "pending",
-                      });
-                      setEditorAction("save-draft");
-                      setSaveRequest((value) => value + 1);
-                    }}
-                  >
-                    ตรวจผลคำขอเดิม
-                  </Button>
-                ) : null}
-              </>
+              ) : null}
               <Button
                 type="button"
                 variant="secondary"
@@ -1405,6 +1430,7 @@ const FillRoute = () => {
             </div>
           </div>
         )}
+        {submissionHistoryTable}
       </main>
     </div>
   );

@@ -435,6 +435,32 @@ export const runCorrection = async (
   expect(originalViewerConfig.config.document.key).toBe(
     originalSubmissionBeforeCorrection.documentKey
   );
+  // The owner opens the same read-only document from the fill page.
+  const submissionViewer = (query: string, bearer: string) =>
+    app.handle(
+      new Request(
+        `http://test.local/api/submissions/${completedSubmissionId}/viewer-config${query}`,
+        { headers: { Authorization: `Bearer ${bearer}` } }
+      )
+    );
+  const foreignSubmissionViewer = await submissionViewer("", otherUserBearer);
+  expect(foreignSubmissionViewer.status).toBe(403);
+  const ownerLatestViewer = await submissionViewer("", userBearer);
+  expect(ownerLatestViewer.status).toBe(200);
+  const ownerLatestConfig =
+    (await ownerLatestViewer.json()) as typeof latestViewerConfig;
+  expect(ownerLatestConfig).not.toHaveProperty("bridge");
+  expect(ownerLatestConfig.config.document).toMatchObject({
+    key: correction.documentKey,
+    permissions: { download: false, edit: false, fillForms: false },
+  });
+  expect(ownerLatestConfig.config.editorConfig).toMatchObject({ mode: "view" });
+  const ownerOriginalViewer = await submissionViewer("?revision=0", userBearer);
+  const ownerOriginalConfig =
+    (await ownerOriginalViewer.json()) as typeof latestViewerConfig;
+  expect(ownerOriginalConfig.config.document.key).toBe(
+    originalSubmissionBeforeCorrection.documentKey
+  );
   const unauthorizedOfficeDocumentResponse = await app.handle(
     new Request(
       `http://test.local/onlyoffice/document/${encodeURIComponent(

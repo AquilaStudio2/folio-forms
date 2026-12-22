@@ -1,8 +1,8 @@
 {
-  "commit": "e7b27c688b03eaf0de913c04b3afbd3a8cc2d148",
+  "commit": "658e50c482d2919bb631763bc0c64c5056cde0d5",
   "branch": "pdmsma-37",
-  "source_fingerprint": "1b9c1dba66c12c1f838285a386bb422b31cea3cc050b5a967f3285dce64439fb",
-  "source_files": 329,
+  "source_fingerprint": "8848a57893e481b0276ee0319e298d1056b49c77d2f601cbf2fa2571874b835d",
+  "source_files": 330,
   "pages": [
     {
       "route": "__root",
@@ -87,7 +87,7 @@
     {
       "route": "/forms/$publicId/fill",
       "file": "apps\\web\\src\\routes\\forms\\$publicId\\fill.tsx",
-      "line": 1412
+      "line": 1438
     },
     {
       "route": "/forms/$publicId/submissions",
@@ -117,7 +117,7 @@
     {
       "route": "/receipt/$submissionId",
       "file": "apps\\web\\src\\routes\\receipt\\$submissionId.tsx",
-      "line": 295
+      "line": 225
     }
   ],
   "apis": [
@@ -713,37 +713,43 @@
       "method": "GET",
       "path": "/api/submissions/:id/data",
       "file": "apps\\server\\src\\routes\\submissions.ts",
-      "line": 53
+      "line": 54
     },
     {
       "method": "GET",
       "path": "/api/submissions/:id/corrections",
       "file": "apps\\server\\src\\routes\\submissions.ts",
-      "line": 123
+      "line": 124
     },
     {
       "method": "GET",
       "path": "/api/submissions/:id/json",
       "file": "apps\\server\\src\\routes\\submissions.ts",
-      "line": 232
+      "line": 233
+    },
+    {
+      "method": "GET",
+      "path": "/api/submissions/:id/viewer-config",
+      "file": "apps\\server\\src\\routes\\submissions.ts",
+      "line": 266
     },
     {
       "method": "GET",
       "path": "/api/submissions/:id/:format",
       "file": "apps\\server\\src\\routes\\submissions.ts",
-      "line": 265
+      "line": 307
     },
     {
       "method": "GET",
       "path": "/api/submissions/:id/pdf",
       "file": "apps\\server\\src\\routes\\submissions.ts",
-      "line": 318
+      "line": 360
     },
     {
       "method": "DELETE",
       "path": "/api/admin/submissions/:id",
       "file": "apps\\server\\src\\routes\\submissions.ts",
-      "line": 387
+      "line": 429
     },
     {
       "method": "GET",

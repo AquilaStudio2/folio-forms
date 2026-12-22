@@ -164,11 +164,11 @@ Dropdown helper ranges are internal workbook storage. Identical lists can share 
 
 ## Response
 
-A User's single attempt to fill a Form. A User can have at most one Response for a Form. A Response may hold a Draft and produce multiple immutable Submissions over time. Reopening a DOCX Response seeds its prior Submission's document and data; an XLSX new round instead starts blank from Published Template, without copying old answers or files. Resuming an already saved XLSX Draft preserves its canonical document and attachments.
+A User's single attempt to fill a Form. A User can have at most one Response for a Form. A Response may hold a Draft and produce multiple immutable Submissions over time. A new round starts blank from the Published Template for every Form kind and Fill Method, without copying old answers or files. Resuming an already saved Draft preserves its canonical document, answers and attachments.
 
-The XLSX exception includes the prior round's `fiscal_year`, `docs_number`, attachment URLs and file references: none are seeded from a Submission or Correction into a new round. Earlier immutable history remains readable; this is distinct from resuming a saved Draft.
+This includes the prior round's `fiscal_year`, `docs_number`, attachment URLs and file references: none are seeded from a Submission or Correction into a new round. Earlier immutable history remains readable; this is distinct from resuming a saved Draft.
 
-Submit never starts a new round automatically, for any Form kind or Fill Method. Until the User explicitly starts a new round, the fill page shows the Response's latest Submission read-only, as revised by its latest Correction, and still offers its downloads. Leaving and returning shows the same read-only revision. Only an explicit new-round action creates the next Draft.
+Submit never starts a new round automatically, for any Form kind or Fill Method. Until the User explicitly starts a new round, the fill page shows the Response's latest Submission read-only, as revised by its latest Correction, and still offers its downloads. Leaving and returning shows the same read-only revision. Only an explicit new-round action on the fill page creates the next Draft.
 
 ## Draft
 

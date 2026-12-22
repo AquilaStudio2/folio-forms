@@ -293,7 +293,7 @@ export const runNativeResubmit = async (
     submissionId?: string;
   };
   // An explicit new round reopens the SAME Response for editing
-  // (seeded from the latest Submission for DOCX) instead of a receipt.
+  // from the Published Template, without the submitted answers.
   expect(submittedStart.submissionId).toBeUndefined();
   expect(submittedStart.fillMethod).toBe("native");
   expect(submittedStart.response?.id).toBe(responseId);
@@ -306,13 +306,26 @@ export const runNativeResubmit = async (
     submittedStart.editorConfigUrl,
     userBearer
   );
-  expect(reopenedConfig).toMatchObject({
-    data: {
-      category: "stored_value",
-      custom_category: " ",
-      empty_category: "",
-      full_name: "Trusted\nPrefill",
-    },
+  expect(reopenedConfig.data).not.toMatchObject({
+    full_name: "Trusted\nPrefill",
+  });
+  const blankDraft = await prisma.response.findUniqueOrThrow({
+    include: { publishedTemplate: true },
+    where: { id: responseId },
+  });
+  expect(blankDraft.draftData).toBeNull();
+  if (!blankDraft.draftObjectKey || !blankDraft.publishedTemplate?.objectKey) {
+    throw new Error("The new Draft or its template document is missing");
+  }
+  expect(await readObject(blankDraft.draftObjectKey)).toEqual(
+    await readObject(blankDraft.publishedTemplate.objectKey)
+  );
+  const earlierSubmission = await prisma.submission.findUniqueOrThrow({
+    where: { id: submitBody.submissionId },
+  });
+  expect(earlierSubmission.data).toMatchObject({
+    category: "stored_value",
+    full_name: "Trusted\nPrefill",
   });
   const reopenedReceipt = await readReceipt();
   expect(reopenedReceipt.newRoundAvailable).toBe(false);

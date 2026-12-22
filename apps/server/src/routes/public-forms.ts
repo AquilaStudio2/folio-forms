@@ -275,36 +275,22 @@ export function registerPublicFormRoutes(
           };
         }
 
-        // Reopening a submitted response (e.g. resubmitting a native form)
-        // seeds the new draft from the last Submission instead of a blank
-        // template, so the user picks up editing where they left off.
-        // Excel forms are re-filled from a blank template every time instead,
-        // so a monthly table can be submitted and refilled from scratch.
-        const reopeningSubmitted =
-          existing?.status === ResponseStatus.submitted;
-        if (reopeningSubmitted && !latestSubmission) {
+        // Every round starts from the Published Template, whatever the Form
+        // kind; earlier Submissions stay readable but never seed a new Draft.
+        if (
+          existing?.status === ResponseStatus.submitted &&
+          !latestSubmission
+        ) {
           fail(500, "internal_error", "The submitted receipt is unavailable");
         }
-        const seedFromSubmission =
-          reopeningSubmitted && form.documentKind !== "xlsx";
-        const sourceObjectKey =
-          seedFromSubmission && latestSubmission
-            ? latestSubmission.objectKey
-            : publishedTemplate.objectKey;
-        if (!(await objectExists(sourceObjectKey))) {
+        if (!(await objectExists(publishedTemplate.objectKey))) {
           fail(
             409,
             "document_unavailable",
-            seedFromSubmission
-              ? "Response document artifact is unavailable"
-              : "The published document artifact is unavailable"
+            "The published document artifact is unavailable"
           );
         }
-        const document = await readObject(sourceObjectKey);
-        const draftDataSeed =
-          seedFromSubmission && latestSubmission
-            ? jsonValue(latestSubmission.data)
-            : Prisma.DbNull;
+        const document = await readObject(publishedTemplate.objectKey);
         const responseId = existing?.id ?? crypto.randomUUID();
         const draftObjectKey = objectKey(
           "responses",
@@ -402,7 +388,7 @@ export function registerPublicFormRoutes(
               if (!current) {
                 await tx.response.create({
                   data: {
-                    draftData: draftDataSeed,
+                    draftData: Prisma.DbNull,
                     draftDocumentKey,
                     draftObjectKey,
                     form: { connect: { id: form.id } },
@@ -412,8 +398,7 @@ export function registerPublicFormRoutes(
                       connect: { id: lockedForm.publishedTemplate.id },
                     },
                     publishedVersion: form.version,
-                    spreadsheetInitialized:
-                      form.documentKind === "xlsx" && seedFromSubmission,
+                    spreadsheetInitialized: false,
                     status: ResponseStatus.draft,
                   },
                 });
@@ -433,13 +418,12 @@ export function registerPublicFormRoutes(
               });
               const updated = await tx.response.updateMany({
                 data: {
-                  draftData: draftDataSeed,
+                  draftData: Prisma.DbNull,
                   draftDocumentKey,
                   draftObjectKey,
                   publishedTemplateId: lockedForm.publishedTemplate.id,
                   publishedVersion: form.version,
-                  spreadsheetInitialized:
-                    form.documentKind === "xlsx" && seedFromSubmission,
+                  spreadsheetInitialized: false,
                   status: ResponseStatus.draft,
                   updatedAt: new Date(),
                 },
