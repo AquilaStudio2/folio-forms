@@ -10,6 +10,7 @@ import { fail } from "../http/errors";
 import { jsonRecord } from "../http/input";
 import type {
   FormWithDocuments,
+  PrefillSnapshot,
   Response as ResponseRecord,
   Submission,
 } from "../model-types";
@@ -41,6 +42,11 @@ import {
   objectKey,
 } from "../storage";
 import type { RouteDependencies } from "./dependencies";
+
+const startPrefill = (snapshot: PrefillSnapshot | null) => ({
+  data: jsonRecord(snapshot?.values ?? {}),
+  editableFields: snapshot ? editableFieldsForSnapshot(snapshot) : {},
+});
 
 export function registerPublicFormRoutes(
   app: Elysia,
@@ -231,12 +237,7 @@ export function registerPublicFormRoutes(
               documentKind: form.documentKind,
               editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${redeemed.response.id}&action=fill`,
               fillMethod: form.fillMethod,
-              prefill: {
-                data: jsonRecord(redeemed.response.prefillSnapshot?.values),
-                editableFields: redeemed.response.prefillSnapshot
-                  ? editableFieldsForSnapshot(redeemed.response.prefillSnapshot)
-                  : {},
-              },
+              prefill: startPrefill(redeemed.response.prefillSnapshot),
               response: responseSummary(redeemed.response),
             };
           } catch (error) {
@@ -336,6 +337,7 @@ export function registerPublicFormRoutes(
                 where: { id: lockedFormRow.id },
               });
               const current = await tx.response.findUnique({
+                include: { prefillSnapshot: true },
                 where: {
                   formId_userId: { formId: form.id, userId: identity.id },
                 },
@@ -403,6 +405,11 @@ export function registerPublicFormRoutes(
                   },
                 });
               }
+              // The snapshot holds only source values, never User edits, so the
+              // next round keeps them and their locks under a new round id.
+              const earlierPrefill = await tx.prefillSnapshot.findUnique({
+                where: { responseId: responseTargetId },
+              });
               await tx.prefillSnapshot.deleteMany({
                 where: { responseId: responseTargetId },
               });
@@ -410,10 +417,10 @@ export function registerPublicFormRoutes(
                 data: {
                   form: { connect: { id: form.id } },
                   id: snapshotId,
-                  lockedFields: jsonValue({}),
+                  lockedFields: jsonValue(earlierPrefill?.lockedFields ?? {}),
                   owner: { connect: { id: identity.id } },
                   response: { connect: { id: responseTargetId } },
-                  values: jsonValue({}),
+                  values: jsonValue(earlierPrefill?.values ?? {}),
                 },
               });
               const updated = await tx.response.updateMany({
@@ -451,6 +458,7 @@ export function registerPublicFormRoutes(
                 }
               }
               return tx.response.findUnique({
+                include: { prefillSnapshot: true },
                 where: { id: responseTargetId },
               });
             },
@@ -481,7 +489,7 @@ export function registerPublicFormRoutes(
             fillMethod: form.fillMethod,
             prefill: response.draftData
               ? null
-              : { data: {}, editableFields: {} },
+              : startPrefill(response.prefillSnapshot),
             response: responseSummary(response),
           };
         } catch (error) {
@@ -490,6 +498,7 @@ export function registerPublicFormRoutes(
           }
           if (databaseErrorCode(error) === "P2034") {
             const current = await prisma.response.findUnique({
+              include: { prefillSnapshot: true },
               where: {
                 formId_userId: { formId: form.id, userId: identity.id },
               },
@@ -507,7 +516,7 @@ export function registerPublicFormRoutes(
                 fillMethod: form.fillMethod,
                 prefill: current.draftData
                   ? null
-                  : { data: {}, editableFields: {} },
+                  : startPrefill(current.prefillSnapshot),
                 response: responseSummary(current),
               };
             }

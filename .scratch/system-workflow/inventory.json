@@ -1,7 +1,7 @@
 {
-  "commit": "658e50c482d2919bb631763bc0c64c5056cde0d5",
+  "commit": "f9b774aa32af003f5452f14533b492d3e2d025b2",
   "branch": "pdmsma-37",
-  "source_fingerprint": "8848a57893e481b0276ee0319e298d1056b49c77d2f601cbf2fa2571874b835d",
+  "source_fingerprint": "9630754b660e97041759487a63ab97c8082e3861cee9d1356c46c4e8370e7ea5",
   "source_files": 330,
   "pages": [
     {
@@ -497,31 +497,31 @@
       "method": "GET",
       "path": "/api/forms/:publicId",
       "file": "apps\\server\\src\\routes\\public-forms.ts",
-      "line": 51
+      "line": 57
     },
     {
       "method": "GET",
       "path": "/api/forms/:publicId/editor-config",
       "file": "apps\\server\\src\\routes\\public-forms.ts",
-      "line": 88
+      "line": 94
     },
     {
       "method": "GET",
       "path": "/api/forms/:publicId/my-submissions",
       "file": "apps\\server\\src\\routes\\public-forms.ts",
-      "line": 111
+      "line": 117
     },
     {
       "method": "GET",
       "path": "/api/forms/:publicId/my-submissions/export",
       "file": "apps\\server\\src\\routes\\public-forms.ts",
-      "line": 121
+      "line": 127
     },
     {
       "method": "POST",
       "path": "/api/forms/:publicId/start",
       "file": "apps\\server\\src\\routes\\public-forms.ts",
-      "line": 139
+      "line": 145
     },
     {
       "method": "GET",

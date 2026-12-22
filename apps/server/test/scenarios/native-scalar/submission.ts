@@ -293,7 +293,7 @@ export const runNativeResubmit = async (
     submissionId?: string;
   };
   // An explicit new round reopens the SAME Response for editing
-  // from the Published Template, without the submitted answers.
+  // from the Published Template: Prefill stays, User answers do not.
   expect(submittedStart.submissionId).toBeUndefined();
   expect(submittedStart.fillMethod).toBe("native");
   expect(submittedStart.response?.id).toBe(responseId);
@@ -306,9 +306,11 @@ export const runNativeResubmit = async (
     submittedStart.editorConfigUrl,
     userBearer
   );
-  expect(reopenedConfig.data).not.toMatchObject({
+  expect(reopenedConfig.data).toEqual({
     full_name: "Trusted\nPrefill",
+    state_checkbox: true,
   });
+  expect(reopenedConfig.lockedFields).toEqual(prefillLocks);
   const blankDraft = await prisma.response.findUniqueOrThrow({
     include: { publishedTemplate: true },
     where: { id: responseId },

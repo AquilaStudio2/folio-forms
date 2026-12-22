@@ -534,7 +534,7 @@ flowchart TD
 
 หนึ่งบัญชีมี Response ได้ไม่เกินหนึ่งตัวต่อ Form แต่ Response หนึ่งตัวส่งได้หลายครั้ง แต่ละครั้งสร้าง Submission แยก กดส่งซ้ำไม่ได้เขียนทับ Submission เดิม
 
-หลังส่งสำเร็จ หน้า fill อยู่ที่เดิมและแสดง Submission ล่าสุดแบบอ่านอย่างเดียว (ONLYOFFICE ใช้ `/api/submissions/:id/viewer-config`, Native แสดงรายการคำตอบ) เปิดหน้า fill ซ้ำก็ยังเห็นฉบับเดิม (รวม Correction ล่าสุด) จนกว่าเจ้าของจะกด "สร้างแบบฟอร์มใหม่" บนหน้า fill แล้วยืนยัน ซึ่งเรียก start พร้อม `newRound: true` ทุกฟอร์ม (XLSX, DOCX และ Native) เริ่มจาก PublishedTemplate ไม่คัดลอกข้อมูลหรือไฟล์จาก Submission หรือ Correction และค่า Prefill ของรอบก่อนไม่ถูกเติมให้
+หลังส่งสำเร็จ หน้า fill อยู่ที่เดิมและแสดง Submission ล่าสุดแบบอ่านอย่างเดียว (ONLYOFFICE ใช้ `/api/submissions/:id/viewer-config`, Native แสดงรายการคำตอบ) เปิดหน้า fill ซ้ำก็ยังเห็นฉบับเดิม (รวม Correction ล่าสุด) จนกว่าเจ้าของจะกด "สร้างแบบฟอร์มใหม่" บนหน้า fill แล้วยืนยัน ซึ่งเรียก start พร้อม `newRound: true` ทุกฟอร์ม (XLSX, DOCX และ Native) เริ่มจาก PublishedTemplate ไม่คัดลอกข้อมูลหรือไฟล์จาก Submission หรือ Correction แต่คงค่า Prefill และการล็อกช่องของรอบก่อนไว้ โดยไม่ดึงค่าใหม่จากต้นทาง
 
 รอบใหม่ไม่คัดคำตอบ ordinary, `fiscal_year`, `docs_number`, URLs หรือ file references จาก Submission/Correction รอบก่อนเข้ารอบใหม่ แต่ Resume Draft ที่บันทึกแล้วใช้ canonical เดิม Response ที่ส่งแล้วคงเป็น `submitted` จนเจ้าของเริ่มรอบใหม่เอง Admin ยังเพิ่ม Correction ให้ Submission ที่เลือกได้ ประวัติเดิมยังอ่านแยกด้วย submission/revision ที่เลือก
 
@@ -1726,7 +1726,7 @@ flowchart TD
 | Archive แล้วผู้มีร่างเดิมกลับมาได้ไหม | ผู้ที่มี Response เดิมมีเส้นทางเปิดต่อได้ ไม่ใช่การปิดและลบงานของทุกคน |
 | ปิดบัญชี User แล้วร่างกับประวัติถูกลบไหม | ไม่ถูกลบเพราะ enabled เปลี่ยนอย่างเดียว ต้องใช้ flow ลบ Response แยก |
 | ลบบัญชีเลยได้ไหม | ต้องลบ Responses และรอ cleanup ให้หมดก่อน และห้ามเอา enabled Admin คนสุดท้ายออก |
-| Prefill เติมข้อมูลใหม่ให้ทุกครั้งที่กลับเข้ามาไหม | Resume ใช้ snapshot เดิม ไม่ refresh ค่าจากต้นทางใหม่ทับร่างอัตโนมัติ |
+| Prefill เติมข้อมูลใหม่ให้ทุกครั้งที่กลับเข้ามาไหม | Resume และรอบใหม่ใช้ค่าใน snapshot เดิม ไม่ refresh ค่าจากต้นทางใหม่อัตโนมัติ |
 
 ตัวอย่างนี้แยกการเปลี่ยนสถานะของ Form, Response และ Operation ไว้ตามลำดับ ส่วนเรื่องสิทธิ์ SSO, Excel และ Prefill ใช้ผังรายละเอียด 03 ถึง 11 ประกอบในขั้นตอนที่เกี่ยวข้อง
 

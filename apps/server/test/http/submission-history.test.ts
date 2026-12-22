@@ -8,9 +8,13 @@ import { z } from "zod";
 import { createApp } from "../../src/app";
 import { blankSpreadsheet } from "../../src/documents/spreadsheets/blank";
 import { spreadsheetManifestFieldData } from "../../src/forms/spreadsheet-fields";
-import { createOnlyOfficeAuthorization } from "../../src/onlyoffice";
+import {
+  createOnlyOfficeAuthorization,
+  pluginGuid,
+} from "../../src/onlyoffice";
 import { operationMetadata } from "../../src/operations/model";
 import { completeCorrectionOperation } from "../../src/operations/response-completion";
+import { initializeSpreadsheetResponse } from "../../src/responses/spreadsheet-document";
 import { putObject, readObject } from "../../src/storage";
 import {
   contentControl,
@@ -650,5 +654,210 @@ for (const kind of ["docx", "xlsx"] as const) {
         )
       ).size
     ).toBe(30);
+  });
+}
+
+const roundDocument = (kind: "docx" | "xlsx", name: string, note: string) => {
+  if (kind === "docx") {
+    return docxXmlFixture({
+      document: contentControlDocument(
+        [
+          ["name", name],
+          ["note", note],
+        ]
+          .map(([tag, value]) =>
+            contentControl({
+              alias: tag as string,
+              tag: tag as string,
+              type: "<w:text/>",
+            }).replace("fixture", value as string)
+          )
+          .join("")
+      ),
+    });
+  }
+  const archive = unzipSync(blankSpreadsheet());
+  const replace = (path: string, from: string, to: string) => {
+    archive[path] = strToU8(
+      new TextDecoder().decode(archive[path]).replace(from, to)
+    );
+  };
+  replace(
+    "xl/workbook.xml",
+    "</workbook>",
+    '<definedNames><definedName name="folio_name">Form!$A$1</definedName><definedName name="folio_note">Form!$A$2</definedName></definedNames></workbook>'
+  );
+  replace(
+    "xl/worksheets/sheet1.xml",
+    "<sheetData/>",
+    `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${name}</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>${note}</t></is></c></row></sheetData>`
+  );
+  return zipSync(archive);
+};
+
+for (const kind of ["docx", "xlsx"] as const) {
+  test(`${kind}: a new round keeps the prefilled values and locks but clears User answers`, async () => {
+    const password = "Prefill-round-password!";
+    const user = await createCredentialFixture({
+      email: `prefill-round-${crypto.randomUUID()}@example.test`,
+      name: "Prefill round User",
+      password,
+    });
+    const headers = {
+      Authorization: `Bearer ${await bearerFor(app, user.email, password)}`,
+    };
+    const publicId = crypto.randomUUID().replaceAll("-", "");
+    const formId = crypto.randomUUID();
+    const artifact = async (name: string, note: string) => {
+      const key = `tests/prefill-round/${formId}/${crypto.randomUUID()}/${kind}`;
+      await putObject(key, roundDocument(kind, name, note));
+      return key;
+    };
+    const [nameField] = bindings.fields;
+    if (!nameField) {
+      throw new Error("The name binding fixture is missing");
+    }
+    const templateKey = await artifact("template name", "template note");
+    const form = await prisma.form.create({
+      data: {
+        documentKind: kind,
+        id: formId,
+        publicId,
+        publishedTemplate: {
+          create: {
+            contentHash: "fixture",
+            documentKey: crypto.randomUUID(),
+            manifest: {
+              create: {
+                configurationHash: "fixture",
+                fields: {
+                  create:
+                    kind === "xlsx"
+                      ? spreadsheetManifestFieldData({
+                          ...bindings,
+                          fields: [
+                            nameField,
+                            {
+                              ...nameField,
+                              anchor: "folio_note",
+                              id: "folio_note",
+                              key: "note",
+                              label: "Note",
+                            },
+                          ],
+                        })
+                      : ["name", "note"].map((tag, position) => ({
+                          label: tag,
+                          position,
+                          tag,
+                          type: "text" as const,
+                        })),
+                },
+              },
+            },
+            objectKey: templateKey,
+            version: 1,
+          },
+        },
+        status: "published",
+        title: `Prefill round ${kind}`,
+        version: 1,
+      },
+      include: { publishedTemplate: true },
+    });
+    const response = await prisma.response.create({
+      data: {
+        formId,
+        publishedTemplateId: form.publishedTemplate?.id as string,
+        publishedVersion: 1,
+        status: "submitted",
+        userId: user.id,
+      },
+    });
+    const values = { name: "Chiang Mai" };
+    const lockedFields = { name: true };
+    const firstSnapshot = await prisma.prefillSnapshot.create({
+      data: {
+        formId,
+        lockedFields,
+        responseId: response.id,
+        userId: user.id,
+        values,
+      },
+    });
+    const submittedKey = await artifact("Chiang Mai", "User answer");
+    const submission = await prisma.submission.create({
+      data: {
+        data: { name: "Chiang Mai", note: "User answer" },
+        documentKey: crypto.randomUUID(),
+        formId,
+        objectKey: submittedKey,
+        responseId: response.id,
+        userId: user.id,
+      },
+    });
+
+    const start = await app.handle(
+      new Request(`http://test.local/api/forms/${publicId}/start`, {
+        body: JSON.stringify({ newRound: true }),
+        headers: { ...headers, ...jsonHeaders },
+        method: "POST",
+      })
+    );
+    expect(start.status).toBe(200);
+    const started = (await start.json()) as {
+      editorConfigUrl: string;
+      prefill: unknown;
+    };
+    const prefill = { data: values, editableFields: { name: false } };
+    expect(started.prefill).toEqual(prefill);
+
+    const snapshot = await prisma.prefillSnapshot.findUniqueOrThrow({
+      where: { responseId: response.id },
+    });
+    expect(snapshot).toMatchObject({ lockedFields, values });
+    // Correction and ECM checks recognise a round by its snapshot id.
+    expect(snapshot.id).not.toBe(firstSnapshot.id);
+
+    const draft = await prisma.response.findUniqueOrThrow({
+      include: { prefillSnapshot: true },
+      where: { id: response.id },
+    });
+    expect(draft.draftData).toBeNull();
+    expect(await readObject(draft.draftObjectKey as string)).toEqual(
+      await readObject(templateKey)
+    );
+    if (kind === "xlsx") {
+      // Capture what the first opening writes into the untouched template.
+      const written: unknown[] = [];
+      const initialized = await initializeSpreadsheetResponse(draft, {
+        processSpreadsheet: (workbook, options) => {
+          written.push(...(options?.values ?? []));
+          return Promise.resolve({ workbook });
+        },
+      });
+      expect(written).toEqual([{ address: "A1", value: "Chiang Mai" }]);
+      expect(initialized.spreadsheetInitialized).toBe(true);
+    } else {
+      const opened = await app.handle(
+        new Request(`http://test.local${started.editorConfigUrl}`, { headers })
+      );
+      expect(opened.status).toBe(200);
+      const { config } = (await opened.json()) as {
+        config: {
+          editorConfig: {
+            plugins: { options: Record<string, { prefill?: unknown }> };
+          };
+        };
+      };
+      expect(config.editorConfig.plugins.options[pluginGuid]?.prefill).toEqual(
+        prefill
+      );
+    }
+    expect(
+      await prisma.submission.findUniqueOrThrow({
+        where: { id: submission.id },
+      })
+    ).toEqual(submission);
   });
 }

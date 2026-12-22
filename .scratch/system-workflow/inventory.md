@@ -1,6 +1,6 @@
 # Declared source inventory
 
-Commit: `658e50c482d2919bb631763bc0c64c5056cde0d5`
+Commit: `f9b774aa32af003f5452f14533b492d3e2d025b2`
 
 Regenerate: `python3 .scratch/system-workflow/survey.py`
 
@@ -100,11 +100,11 @@ These are source declarations, not a live deployment or endpoint-availability ch
 | POST | `/api/integrations/prefill/status` | `apps\server\src\routes\prefill.ts:77` |
 | POST | `/prefill/handoff` | `apps\server\src\routes\prefill.ts:115` |
 | GET | `/prefill/handoff` | `apps\server\src\routes\prefill.ts:162` |
-| GET | `/api/forms/:publicId` | `apps\server\src\routes\public-forms.ts:51` |
-| GET | `/api/forms/:publicId/editor-config` | `apps\server\src\routes\public-forms.ts:88` |
-| GET | `/api/forms/:publicId/my-submissions` | `apps\server\src\routes\public-forms.ts:111` |
-| GET | `/api/forms/:publicId/my-submissions/export` | `apps\server\src\routes\public-forms.ts:121` |
-| POST | `/api/forms/:publicId/start` | `apps\server\src\routes\public-forms.ts:139` |
+| GET | `/api/forms/:publicId` | `apps\server\src\routes\public-forms.ts:57` |
+| GET | `/api/forms/:publicId/editor-config` | `apps\server\src\routes\public-forms.ts:94` |
+| GET | `/api/forms/:publicId/my-submissions` | `apps\server\src\routes\public-forms.ts:117` |
+| GET | `/api/forms/:publicId/my-submissions/export` | `apps\server\src\routes\public-forms.ts:127` |
+| POST | `/api/forms/:publicId/start` | `apps\server\src\routes\public-forms.ts:145` |
 | GET | `/api/responses/:id/attachment-operations/:checkpoint` | `apps\server\src\routes\response-actions.ts:108` |
 | POST | `/api/responses/:id/attachment-operations/:checkpoint/recover` | `apps\server\src\routes\response-actions.ts:155` |
 | POST | `/api/forms/:publicId/draft` | `apps\server\src\routes\response-actions.ts:168` |
