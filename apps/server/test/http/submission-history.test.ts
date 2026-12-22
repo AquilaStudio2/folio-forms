@@ -13,9 +13,12 @@ import {
   pluginGuid,
 } from "../../src/onlyoffice";
 import { operationMetadata } from "../../src/operations/model";
-import { completeCorrectionOperation } from "../../src/operations/response-completion";
+import {
+  completeCorrectionOperation,
+  completeDraftOperation,
+} from "../../src/operations/response-completion";
 import { initializeSpreadsheetResponse } from "../../src/responses/spreadsheet-document";
-import { putObject, readObject } from "../../src/storage";
+import { objectExists, putObject, readObject } from "../../src/storage";
 import {
   contentControl,
   contentControlDocument,
@@ -695,115 +698,144 @@ const roundDocument = (kind: "docx" | "xlsx", name: string, note: string) => {
   return zipSync(archive);
 };
 
-for (const kind of ["docx", "xlsx"] as const) {
-  test(`${kind}: a new round keeps the prefilled values and locks but clears User answers`, async () => {
-    const password = "Prefill-round-password!";
-    const user = await createCredentialFixture({
-      email: `prefill-round-${crypto.randomUUID()}@example.test`,
-      name: "Prefill round User",
-      password,
-    });
-    const headers = {
-      Authorization: `Bearer ${await bearerFor(app, user.email, password)}`,
-    };
-    const publicId = crypto.randomUUID().replaceAll("-", "");
-    const formId = crypto.randomUUID();
-    const artifact = async (name: string, note: string) => {
-      const key = `tests/prefill-round/${formId}/${crypto.randomUUID()}/${kind}`;
-      await putObject(key, roundDocument(kind, name, note));
-      return key;
-    };
-    const [nameField] = bindings.fields;
-    if (!nameField) {
-      throw new Error("The name binding fixture is missing");
-    }
-    const templateKey = await artifact("template name", "template note");
-    const form = await prisma.form.create({
-      data: {
-        documentKind: kind,
-        id: formId,
-        publicId,
-        publishedTemplate: {
-          create: {
-            contentHash: "fixture",
-            documentKey: crypto.randomUUID(),
-            manifest: {
-              create: {
-                configurationHash: "fixture",
-                fields: {
-                  create:
-                    kind === "xlsx"
-                      ? spreadsheetManifestFieldData({
-                          ...bindings,
-                          fields: [
-                            nameField,
-                            {
-                              ...nameField,
-                              anchor: "folio_note",
-                              id: "folio_note",
-                              key: "note",
-                              label: "Note",
-                            },
-                          ],
-                        })
-                      : ["name", "note"].map((tag, position) => ({
-                          label: tag,
-                          position,
-                          tag,
-                          type: "text" as const,
-                        })),
-                },
+const prefilledRound = async (kind: "docx" | "xlsx") => {
+  const password = "Prefill-round-password!";
+  const user = await createCredentialFixture({
+    email: `prefill-round-${crypto.randomUUID()}@example.test`,
+    name: "Prefill round User",
+    password,
+  });
+  const headers = {
+    Authorization: `Bearer ${await bearerFor(app, user.email, password)}`,
+  };
+  const publicId = crypto.randomUUID().replaceAll("-", "");
+  const formId = crypto.randomUUID();
+  const artifact = async (name: string, note: string) => {
+    const key = `tests/prefill-round/${formId}/${crypto.randomUUID()}/${kind}`;
+    await putObject(key, roundDocument(kind, name, note));
+    return key;
+  };
+  const [nameField] = bindings.fields;
+  if (!nameField) {
+    throw new Error("The name binding fixture is missing");
+  }
+  const templateKey = await artifact("template name", "template note");
+  const form = await prisma.form.create({
+    data: {
+      documentKind: kind,
+      id: formId,
+      publicId,
+      publishedTemplate: {
+        create: {
+          contentHash: "fixture",
+          documentKey: crypto.randomUUID(),
+          manifest: {
+            create: {
+              configurationHash: "fixture",
+              fields: {
+                create:
+                  kind === "xlsx"
+                    ? spreadsheetManifestFieldData({
+                        ...bindings,
+                        fields: [
+                          nameField,
+                          {
+                            ...nameField,
+                            anchor: "folio_note",
+                            id: "folio_note",
+                            key: "note",
+                            label: "Note",
+                          },
+                        ],
+                      })
+                    : ["name", "note"].map((tag, position) => ({
+                        label: tag,
+                        position,
+                        tag,
+                        type: "text" as const,
+                      })),
               },
             },
-            objectKey: templateKey,
-            version: 1,
           },
+          objectKey: templateKey,
+          version: 1,
         },
-        status: "published",
-        title: `Prefill round ${kind}`,
-        version: 1,
       },
-      include: { publishedTemplate: true },
-    });
-    const response = await prisma.response.create({
-      data: {
-        formId,
-        publishedTemplateId: form.publishedTemplate?.id as string,
-        publishedVersion: 1,
-        status: "submitted",
-        userId: user.id,
-      },
-    });
-    const values = { name: "Chiang Mai" };
-    const lockedFields = { name: true };
-    const firstSnapshot = await prisma.prefillSnapshot.create({
-      data: {
-        formId,
-        lockedFields,
-        responseId: response.id,
-        userId: user.id,
-        values,
-      },
-    });
-    const submittedKey = await artifact("Chiang Mai", "User answer");
-    const submission = await prisma.submission.create({
-      data: {
-        data: { name: "Chiang Mai", note: "User answer" },
-        documentKey: crypto.randomUUID(),
-        formId,
-        objectKey: submittedKey,
-        responseId: response.id,
-        userId: user.id,
-      },
-    });
-
-    const start = await app.handle(
+      status: "published",
+      title: `Prefill round ${kind}`,
+      version: 1,
+    },
+    include: { publishedTemplate: true },
+  });
+  const response = await prisma.response.create({
+    data: {
+      formId,
+      publishedTemplateId: form.publishedTemplate?.id as string,
+      publishedVersion: 1,
+      status: "submitted",
+      userId: user.id,
+    },
+  });
+  const values = { name: "Chiang Mai" };
+  const lockedFields = { name: true };
+  const firstSnapshot = await prisma.prefillSnapshot.create({
+    data: {
+      formId,
+      lockedFields,
+      responseId: response.id,
+      userId: user.id,
+      values,
+    },
+  });
+  const submittedKey = await artifact("Chiang Mai", "User answer");
+  const submission = await prisma.submission.create({
+    data: {
+      data: { name: "Chiang Mai", note: "User answer" },
+      documentKey: crypto.randomUUID(),
+      formId,
+      objectKey: submittedKey,
+      responseId: response.id,
+      userId: user.id,
+    },
+  });
+  const startRequest = (body: Record<string, unknown>) =>
+    app.handle(
       new Request(`http://test.local/api/forms/${publicId}/start`, {
-        body: JSON.stringify({ newRound: true }),
+        body: JSON.stringify(body),
         headers: { ...headers, ...jsonHeaders },
         method: "POST",
       })
     );
+  return {
+    artifact,
+    firstSnapshot,
+    formId,
+    headers,
+    lockedFields,
+    publicId,
+    response,
+    startRequest,
+    submission,
+    templateKey,
+    user,
+    values,
+  };
+};
+
+for (const kind of ["docx", "xlsx"] as const) {
+  test(`${kind}: a new round keeps the prefilled values and locks but clears User answers`, async () => {
+    const {
+      firstSnapshot,
+      headers,
+      lockedFields,
+      response,
+      startRequest,
+      submission,
+      templateKey,
+      values,
+    } = await prefilledRound(kind);
+
+    const start = await startRequest({ newRound: true });
     expect(start.status).toBe(200);
     const started = (await start.json()) as {
       editorConfigUrl: string;
@@ -853,11 +885,217 @@ for (const kind of ["docx", "xlsx"] as const) {
       expect(config.editorConfig.plugins.options[pluginGuid]?.prefill).toEqual(
         prefill
       );
+
+      // The page reopens the same URL after saving an edited, editable value.
+      await prisma.prefillSnapshot.update({
+        data: { lockedFields: { name: false } },
+        where: { responseId: response.id },
+      });
+      await prisma.response.update({
+        data: { draftData: { name: "Edited by User" } },
+        where: { id: response.id },
+      });
+      const reopened = await app.handle(
+        new Request(`http://test.local${started.editorConfigUrl}`, { headers })
+      );
+      expect(reopened.status).toBe(200);
+      const saved = (await reopened.json()) as { config: typeof config };
+      expect(
+        saved.config.editorConfig.plugins.options[pluginGuid]?.prefill
+      ).toBeUndefined();
     }
     expect(
       await prisma.submission.findUniqueOrThrow({
         where: { id: submission.id },
       })
     ).toEqual(submission);
+  });
+}
+
+for (const kind of ["docx", "xlsx"] as const) {
+  test(`${kind}: clearing an unsent Draft keeps prefill and history but drops its answers and late saves`, async () => {
+    const {
+      artifact,
+      firstSnapshot,
+      formId,
+      lockedFields,
+      publicId,
+      response,
+      startRequest,
+      submission,
+      templateKey,
+      user,
+      values,
+    } = await prefilledRound(kind);
+    const readResponse = () =>
+      prisma.response.findUniqueOrThrow({ where: { id: response.id } });
+    const submittedState = await readResponse();
+
+    // A page left open on the Draft after it was submitted elsewhere.
+    const stale = await startRequest({ resetDraft: true });
+    expect(await stale.json()).toMatchObject({ submissionId: submission.id });
+    expect(await readResponse()).toEqual(submittedState);
+
+    const draftDocumentKey = crypto.randomUUID();
+    const draftObjectKey = `responses/${response.id}/draft/${crypto.randomUUID()}/${kind}`;
+    await putObject(
+      draftObjectKey,
+      roundDocument(kind, "Chiang Mai", "Unsent answer")
+    );
+    const draft = await prisma.response.update({
+      data: {
+        draftData: { name: "Chiang Mai", note: "Unsent answer" },
+        draftDocumentKey,
+        draftObjectKey,
+        spreadsheetInitialized: true,
+        status: "draft",
+      },
+      where: { id: response.id },
+    });
+    const session = await prisma.session.findFirstOrThrow({
+      where: { userId: user.id },
+    });
+    await prisma.editorLease.create({
+      data: {
+        capabilityDigest: crypto.randomUUID(),
+        expiresAt: new Date(Date.now() + 60_000),
+        holderSessionId: session.id,
+        holderUserId: user.id,
+        targetId: response.id,
+        targetType: "response",
+      },
+    });
+
+    // The next-round request comes from a submitted page and must never erase.
+    expect((await startRequest({ newRound: true })).status).toBe(200);
+    expect(await readResponse()).toEqual(draft);
+
+    const saveMetadata = {
+      action: "save-draft",
+      data: { note: "Unsent answer" },
+      documentKind: kind,
+      finalObjectKey: await artifact("Chiang Mai", "Unsent answer"),
+      formId,
+      publicId,
+      responseId: response.id,
+      stagedObjectKey: await artifact("Chiang Mai", "Unsent answer"),
+    };
+    const save = await prisma.operation.create({
+      data: {
+        actorId: user.id,
+        documentKey: draftDocumentKey,
+        formId,
+        metadata: saveMetadata,
+        ownerUserId: user.id,
+        responseId: response.id,
+        status: "processing",
+        targetId: response.id,
+        targetType: "response",
+        type: "save_draft",
+      },
+    });
+    const duringSave = await startRequest({ resetDraft: true });
+    expect(duringSave.status).toBe(409);
+    expect(await duringSave.json()).toMatchObject({
+      error: "operation_in_progress",
+    });
+    expect(await readResponse()).toEqual(draft);
+    await prisma.operation.update({
+      data: { status: "completed" },
+      where: { id: save.id },
+    });
+
+    // One file belongs to the Draft alone; the Submission also uses the other.
+    const attach = async (tag: string, snapshotIds: string[]) => {
+      const version = await prisma.ecmAttachmentVersion.create({
+        data: {
+          accountKey: "fixture",
+          bindingId: tag,
+          category: "fixture",
+          documentNumber: "1",
+          filename: `${tag}-${response.id}`,
+          id: crypto.randomUUID(),
+          operationId: save.id,
+          originalName: `${tag}.pdf`,
+          requestSettledAt: new Date(),
+          responseId: response.id,
+          sizeBytes: 1,
+          state: "committed",
+          tag,
+        },
+      });
+      await prisma.ecmAttachmentReference.createMany({
+        data: snapshotIds.map((snapshotId) => ({
+          responseId: response.id,
+          snapshotId,
+          versionId: version.id,
+        })),
+      });
+      return version.id;
+    };
+    const draftOnly = await attach("draft_only", [draftDocumentKey]);
+    const shared = await attach("shared", [
+      draftDocumentKey,
+      submission.documentKey,
+    ]);
+
+    const reset = await startRequest({ resetDraft: true });
+    expect({ body: await reset.json(), status: reset.status }).toMatchObject({
+      body: {
+        prefill: { data: values, editableFields: { name: false } },
+        response: { id: response.id },
+      },
+      status: 200,
+    });
+    const cleared = await readResponse();
+    expect(cleared).toMatchObject({
+      draftData: null,
+      spreadsheetInitialized: false,
+      status: "draft",
+    });
+    expect(cleared.draftDocumentKey).not.toBe(draftDocumentKey);
+    expect(await readObject(cleared.draftObjectKey as string)).toEqual(
+      await readObject(templateKey)
+    );
+    expect(await objectExists(draftObjectKey)).toBe(false);
+    const snapshot = await prisma.prefillSnapshot.findUniqueOrThrow({
+      where: { responseId: response.id },
+    });
+    expect(snapshot).toMatchObject({ lockedFields, values });
+    expect(snapshot.id).not.toBe(firstSnapshot.id);
+    expect(
+      await prisma.editorLease.count({ where: { targetId: response.id } })
+    ).toBe(0);
+
+    // A save captured before the clear cannot bring the old answers back.
+    const lateBytes = roundDocument(kind, "Chiang Mai", "Unsent answer");
+    await expect(
+      completeDraftOperation(save, operationMetadata(saveMetadata), lateBytes)
+    ).rejects.toMatchObject({ code: "stale_operation" });
+    expect(await readResponse()).toEqual(cleared);
+
+    expect(
+      await prisma.ecmAttachmentReference.findMany({
+        select: { snapshotId: true, versionId: true },
+        where: { responseId: response.id },
+      })
+    ).toEqual([{ snapshotId: submission.documentKey, versionId: shared }]);
+    expect(
+      await prisma.ecmAttachmentCleanup.findMany({
+        select: { versionId: true },
+        where: { responseId: response.id },
+      })
+    ).toEqual([{ versionId: draftOnly }]);
+    expect(
+      await prisma.submission.findUniqueOrThrow({
+        where: { id: submission.id },
+      })
+    ).toEqual(submission);
+    expect(await objectExists(submission.objectKey)).toBe(true);
+    expect(
+      await prisma.auditEvent.count({
+        where: { action: "reset_draft", targetId: response.id },
+      })
+    ).toBe(1);
   });
 }

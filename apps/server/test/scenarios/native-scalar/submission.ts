@@ -331,4 +331,34 @@ export const runNativeResubmit = async (
   });
   const reopenedReceipt = await readReceipt();
   expect(reopenedReceipt.newRoundAvailable).toBe(false);
+
+  // Clearing the unsent Draft returns to the same Prefill and nothing else.
+  await prisma.response.update({
+    data: { draftData: { comments: "Unsent answer" } },
+    where: { id: responseId },
+  });
+  const resetResponse = await app.handle(
+    new Request(`http://test.local/api/forms/${publicId}/start`, {
+      body: JSON.stringify({ resetDraft: true }),
+      headers: {
+        Authorization: `Bearer ${userBearer}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    })
+  );
+  expect(resetResponse.status).toBe(200);
+  const clearedConfig = await getNativeConfig(
+    app,
+    submittedStart.editorConfigUrl,
+    userBearer
+  );
+  expect(clearedConfig.data).toEqual(reopenedConfig.data);
+  expect(clearedConfig.lockedFields).toEqual(prefillLocks);
+  expect(clearedConfig.documentKey).not.toBe(reopenedConfig.documentKey);
+  expect(
+    await prisma.submission.findUniqueOrThrow({
+      where: { id: submitBody.submissionId },
+    })
+  ).toEqual(earlierSubmission);
 };

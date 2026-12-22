@@ -593,6 +593,27 @@ describe("Submitted response on the fill page", () => {
     expect(navigation.navigate).not.toHaveBeenCalled();
   });
 
+  it("never replays the finished submit into the next round's editor", async () => {
+    mountSubmitted({ submitted: false });
+    await userEvent.click(await waitForEditorAction("ส่งคำตอบ"));
+    await userEvent.click(screen.getByRole("button", { name: "ยืนยัน" }));
+    expect(screen.getByTestId("editor")).toHaveAttribute("data-request", "1");
+    await act(async () => {
+      await bridge.onMessage?.(submittedMessage);
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    );
+    await userEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "ยืนยันการสร้างแบบฟอร์มใหม่" })
+      ).getByRole("button", { name: "สร้าง" })
+    );
+    const editor = await screen.findByTestId("editor");
+    expect(editor).toHaveAttribute("data-request", "0");
+    expect(editor).toHaveAttribute("data-action", "save-draft");
+  });
+
   it("keeps the submitted answers when the next round cannot start", async () => {
     mountSubmitted({ newRoundStatus: 500 });
     await userEvent.click(
@@ -606,6 +627,149 @@ describe("Submitted response on the fill page", () => {
     expect(
       screen.getByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
     ).toBeEnabled();
+  });
+});
+
+const mountDraft = (
+  fillMethod: "native" | "onlyoffice",
+  resetDraft: () => Promise<Response> = async () => Response.json({})
+) => {
+  const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.endsWith("/start")) {
+      return String(init?.body).includes("resetDraft")
+        ? resetDraft()
+        : Response.json({
+            editorConfigUrl: "/editor-config",
+            fillMethod,
+            response: { id: "response" },
+          });
+    }
+    if (input.endsWith("/editor-config")) {
+      return Response.json({
+        data: { name: "Prefilled" },
+        documentKey: "draft",
+        fields: [
+          {
+            label: "Name",
+            options: [],
+            pictureMaxBytes: null,
+            pictureMaxHeight: null,
+            pictureMaxWidth: null,
+            placeholder: null,
+            position: 0,
+            required: false,
+            tag: "name",
+            type: "text",
+          },
+        ],
+        fillMethod: "native",
+        lockedFields: {},
+        pictures: {},
+      });
+    }
+    return Response.json({
+      form: { documentKind: "xlsx", fillMethod, title: "Excel form" },
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<Fill />);
+  return fetchMock;
+};
+const askToClear = async () => {
+  await userEvent.click(await waitForEditorAction("สร้างแบบฟอร์มใหม่"));
+  return screen.getByRole("dialog", { name: "ยืนยันการสร้างแบบฟอร์มใหม่" });
+};
+const confirmClear = async () =>
+  userEvent.click(
+    within(await askToClear()).getByRole("button", { name: "สร้าง" })
+  );
+
+describe("Clearing an unsent draft", () => {
+  it("warns that unsent answers are deleted and changes nothing on cancel", async () => {
+    const fetchMock = mountDraft("onlyoffice");
+    const dialog = await askToClear();
+    expect(dialog).toHaveAccessibleDescription(
+      "ท่านยังไม่ได้ส่งคำตอบ หากสร้างแบบฟอร์มใหม่ข้อมูลที่กรอกจะถูกลบ ต้องการสร้างแบบฟอร์มใหม่หรือไม่?"
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "ยกเลิก" })
+    );
+    expect(startBodies(fetchMock)).toHaveLength(1);
+    expect(screen.getByTestId("editor")).toBeVisible();
+  });
+
+  it("replaces the editor with the cleared draft and forgets unsaved edits", async () => {
+    const fetchMock = mountDraft("onlyoffice");
+    const editor = await screen.findByTestId("editor");
+    act(() => bridge.onDirtyChange?.(true));
+    await confirmClear();
+    await waitFor(() =>
+      expect(startBodies(fetchMock)).toEqual([
+        { responseId: "response" },
+        { resetDraft: true },
+        { responseId: "response" },
+      ])
+    );
+    expect(await screen.findByTestId("editor")).not.toBe(editor);
+    expect(screen.getByText("สถานะ: บันทึกแล้ว")).toBeVisible();
+  });
+
+  it("never replays an earlier command into the cleared draft's editor", async () => {
+    mountDraft("onlyoffice");
+    await userEvent.click(await waitForEditorAction("ส่งคำตอบ"));
+    await userEvent.click(screen.getByRole("button", { name: "ยืนยัน" }));
+    const editor = screen.getByTestId("editor");
+    expect(editor).toHaveAttribute("data-request", "1");
+    await act(async () => {
+      await bridge.onMessage?.({
+        action: "submit",
+        bridgeId: "test-bridge",
+        error: "กรุณากรอกช่องที่จำเป็น",
+        source: "form-bridge",
+        status: "failed",
+        type: "operation",
+      });
+    });
+    await confirmClear();
+    await waitFor(() => expect(screen.getByTestId("editor")).not.toBe(editor));
+    expect(screen.getByTestId("editor")).toHaveAttribute("data-request", "0");
+  });
+
+  it("blocks every action while clearing and keeps the draft when it fails", async () => {
+    const pending = createDeferred<Response>();
+    mountDraft("onlyoffice", () => pending.promise);
+    const editor = await screen.findByTestId("editor");
+    act(() => bridge.onDirtyChange?.(true));
+    await confirmClear();
+    for (const name of [/บันทึกฉบับร่าง/u, /ส่งคำตอบ/u, /สร้างแบบฟอร์มใหม่/u]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    await act(async () => pending.resolve(Response.json({}, { status: 409 })));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "สร้างแบบฟอร์มใหม่ไม่สำเร็จ ข้อมูลที่กรอกยังอยู่ กรุณาลองใหม่"
+    );
+    expect(screen.getByTestId("editor")).toBe(editor);
+    expect(screen.getByText("สถานะ: มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก")).toBeVisible();
+  });
+
+  it("offers no clear action while a save is running", async () => {
+    mountDraft("onlyoffice");
+    await userEvent.click(await waitForEditorAction("บันทึกฉบับร่าง"));
+    expect(
+      screen.getByRole("button", { name: "สร้างแบบฟอร์มใหม่" })
+    ).toBeDisabled();
+  });
+
+  it("returns a native form to its prefilled values", async () => {
+    mountDraft("native");
+    const name = await screen.findByRole("textbox");
+    await userEvent.type(name, " typed");
+    expect(name).toHaveValue("Prefilled typed");
+    await confirmClear();
+    await waitFor(() =>
+      expect(screen.getByRole("textbox")).toHaveValue("Prefilled")
+    );
+    expect(screen.getByText("สถานะ: บันทึกแล้ว")).toBeVisible();
   });
 });
 

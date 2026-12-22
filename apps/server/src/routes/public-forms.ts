@@ -1,10 +1,18 @@
-import { prisma, Prisma, ResponseStatus, FormStatus } from "@onlyoffice/db";
+import {
+  AuditOutcome,
+  prisma,
+  Prisma,
+  ResponseStatus,
+  FormStatus,
+} from "@onlyoffice/db";
 // oxlint-disable func-style prefer-destructuring no-await-in-loop no-use-before-define no-nested-ternary complexity no-shadow -- Route modules keep declaration order and sequential persistence invariants.
 import type { Elysia } from "elysia";
 
+import { createResponseAudit } from "../audit/events";
 import { requireIdentity, requireResponseWriter } from "../auth/identity";
-import { databaseErrorCode } from "../db-errors";
+import { databaseErrorCode, isSerializationConflict } from "../db-errors";
 import { XLSX_CONTENT_TYPE } from "../documents/spreadsheets/workbook";
+import { lockAttachmentLedger } from "../ecm/identity";
 import { findFormByPublicId } from "../forms/query";
 import { fail } from "../http/errors";
 import { jsonRecord } from "../http/input";
@@ -32,6 +40,11 @@ import {
 } from "../prefill/redemption";
 import { editableFieldsForSnapshot } from "../prefill/values";
 import { jsonValue } from "../responses/data";
+import {
+  deleteRetiredAttachments,
+  retireDraft,
+} from "../responses/draft-reset";
+import type { RetiredDraft } from "../responses/draft-reset";
 import { userEditorConfig } from "../responses/editor";
 import { responseSummary } from "../responses/query";
 import {
@@ -50,7 +63,7 @@ const startPrefill = (snapshot: PrefillSnapshot | null) => ({
 
 export function registerPublicFormRoutes(
   app: Elysia,
-  dependencies: Pick<RouteDependencies, "handoffClock" | "pdmsProjects">
+  dependencies: Pick<RouteDependencies, "ecm" | "handoffClock" | "pdmsProjects">
 ): void {
   const { handoffClock } = dependencies;
   app
@@ -149,10 +162,14 @@ export function registerPublicFormRoutes(
         requireResponseWriter(identity);
         // Only an explicit request starts the next round after a Submission;
         // otherwise the owner keeps seeing the submitted revision read-only.
-        const newRound =
-          typeof body === "object" &&
-          body !== null &&
-          (body as Record<string, unknown>).newRound === true;
+        const options =
+          typeof body === "object" && body !== null
+            ? (body as Record<string, unknown>)
+            : {};
+        const newRound = options.newRound === true;
+        // Clearing an unsent Draft is its own request, so a stale page asking
+        // for the next round can never erase a Draft that already exists.
+        const resetDraft = options.resetDraft === true;
         const form = await findFormByPublicId(params.publicId);
         const publishedTemplate = form.publishedTemplate;
         const pendingClaimToken = pendingClaimFor(request);
@@ -220,7 +237,7 @@ export function registerPublicFormRoutes(
             "Your submission is being processed"
           );
         }
-        if (pendingClaimToken) {
+        if (pendingClaimToken && !resetDraft) {
           if (!hasPrefillConfiguration) {
             handoffUnavailable();
           }
@@ -255,6 +272,7 @@ export function registerPublicFormRoutes(
           return submittedReceipt(form, existing, latestSubmission);
         }
         if (
+          !resetDraft &&
           existing?.status === ResponseStatus.draft &&
           existing.publishedVersion === form.version &&
           existing.draftObjectKey &&
@@ -303,6 +321,7 @@ export function registerPublicFormRoutes(
         const draftDocumentKey = `response-${responseId}-${crypto.randomUUID()}`;
         const snapshotId = crypto.randomUUID();
         let unusedDraftObjectKey: string | undefined;
+        const retiredDrafts: RetiredDraft[] = [];
         const isSpreadsheet = form.documentKind === "xlsx";
         const transactionTimeout = 5000;
         if (isSpreadsheet) {
@@ -321,6 +340,10 @@ export function registerPublicFormRoutes(
           );
           const response = await prisma.$transaction(
             async (tx) => {
+              if (resetDraft) {
+                // Attachment retirement takes the ledger before the Form lock.
+                await lockAttachmentLedger(tx);
+              }
               const [lockedFormRow] = await tx.$queryRaw<{ id: string }[]>(
                 Prisma.sql`
                 SELECT "id"
@@ -378,6 +401,7 @@ export function registerPublicFormRoutes(
                 );
               }
               if (
+                !resetDraft &&
                 current?.status === ResponseStatus.draft &&
                 current.publishedVersion === form.version &&
                 current.draftDocumentKey &&
@@ -385,6 +409,9 @@ export function registerPublicFormRoutes(
               ) {
                 unusedDraftObjectKey = draftObjectKey;
                 return current;
+              }
+              if (resetDraft && current) {
+                retiredDrafts.push(await retireDraft(tx, current));
               }
               const responseTargetId = current?.id ?? responseId;
               if (!current) {
@@ -483,6 +510,24 @@ export function registerPublicFormRoutes(
               unusedDraftObjectKey,
             ]);
           }
+          for (const retired of retiredDrafts) {
+            // A save may have moved the Draft after this request first read it.
+            if (retired.objectKey) {
+              await deleteObjectUnlessCanonical(retired.objectKey);
+            }
+            await deleteRetiredAttachments(
+              retired.attachments,
+              dependencies.ecm
+            );
+            await createResponseAudit({
+              action: "reset_draft",
+              actorId: identity.id,
+              outcome: AuditOutcome.success,
+              safeMetadata: { state: "draft" },
+              targetId: response.id,
+              targetType: "response",
+            });
+          }
           return {
             documentKind: form.documentKind,
             editorConfigUrl: `/api/forms/${form.publicId}/editor-config?responseId=${response.id}&action=${response.draftData ? "draft" : "fill"}`,
@@ -495,6 +540,14 @@ export function registerPublicFormRoutes(
         } catch (error) {
           if (!isSpreadsheet) {
             await deleteObjectUnlessCanonical(draftObjectKey);
+          }
+          if (resetDraft && isSerializationConflict(error)) {
+            // Never answer with the surviving Draft as if it had been cleared.
+            fail(
+              409,
+              "operation_in_progress",
+              "The Draft changed while it was being cleared"
+            );
           }
           if (databaseErrorCode(error) === "P2034") {
             const current = await prisma.response.findUnique({

@@ -170,6 +170,8 @@ This includes the prior round's `fiscal_year`, `docs_number`, attachment URLs an
 
 Submit never starts a new round automatically, for any Form kind or Fill Method. Until the User explicitly starts a new round, the fill page shows the Response's latest Submission read-only, as revised by its latest Correction, and still offers its downloads. Leaving and returning shows the same read-only revision. Only an explicit new-round action on the fill page creates the next Draft.
 
+A User may also start over before submitting. After a warning that the unsent answers will be deleted, the same action clears the current Draft back to the Published Template and keeps the prefilled values and locks. It is still the same round: earlier Submissions, their Corrections and their files stay unchanged, while files only the cleared Draft used are retired. It is refused while a save, a submit or an unresolved attachment is in progress, and a save captured before the clear cannot restore the old answers. This differs from Owner discard, which removes the whole Response.
+
 ## Draft
 
 A manually saved, resumable Response state containing both the current document and its extracted field data. A Draft is not complete unless both representations were saved successfully.
@@ -208,4 +210,4 @@ A tracked asynchronous request to save a Template Draft, publish a Form, save a 
 
 ## Prefill
 
-A snapshot of application-provided Field values and editability policies applied when a Response starts. Resume does not refresh Prefill; a new round reuses the earlier snapshot; starting again after draft invalidation does refresh it.
+A snapshot of application-provided Field values and editability policies applied when a Response starts. Resume does not refresh Prefill; a new round, or clearing an unsent Draft, reuses the earlier snapshot; starting again after draft invalidation does refresh it.

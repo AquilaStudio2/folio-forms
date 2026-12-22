@@ -652,8 +652,10 @@ export async function userEditorConfig(
         ...(opening ? { documentServerKey: opening.documentServerKey } : {}),
         ...spreadsheetFields,
         lease: editorLeaseBridge(lease),
+        // The page keeps its first opening URL after a save; editable Prefill
+        // must not overwrite what the User has already saved over it.
         prefill: snapshot
-          ? requestedAction === "fill"
+          ? requestedAction === "fill" && response.draftData === null
             ? {
                 data: jsonRecord(snapshot.values),
                 editableFields: editableFieldsForSnapshot(snapshot),

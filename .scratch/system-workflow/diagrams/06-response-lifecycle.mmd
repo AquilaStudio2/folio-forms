@@ -8,6 +8,7 @@ flowchart TD
     busy["submitting: รอ Operation"]
     submitted["submitted: แสดงคำตอบที่ส่งในหน้า fill ไม่สร้าง Draft"]
     reopen["กดสร้างแบบฟอร์มใหม่แล้วยืนยัน: start newRound"]
+    clear["ยังไม่ส่ง กดสร้างแบบฟอร์มใหม่แล้วยืนยัน: start resetDraft"]
     kind{"ชนิดเอกสารที่เปิดใหม่"}
     docx["DOCX ใช้ PublishedTemplate"]
     xlsx["XLSX ใช้ PublishedTemplate"]
@@ -30,6 +31,8 @@ flowchart TD
     current -->|"submitting"| busy
     current -->|"submitted"| submitted
     submitted -->|"เจ้าของเลือกเริ่มรอบใหม่"| reopen --> kind
+    resume -.->|"ล้างร่าง"| clear
+    clear --> kind
     submitted -.->|"ดูใบรับหรือประวัติ"| receipt
     kind -->|"docx"| docx --> config
     kind -->|"xlsx"| xlsx --> config

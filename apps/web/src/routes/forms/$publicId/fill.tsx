@@ -13,6 +13,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Download,
+  FilePlus2,
   Monitor,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -155,6 +156,8 @@ const FillRoute = () => {
   const [success, setSuccess] = useState<string | null>(null);
   const [submitConfirmation, setSubmitConfirmation] = useState(false);
   const [draftSavedDialog, setDraftSavedDialog] = useState(false);
+  const [resetConfirmation, setResetConfirmation] = useState(false);
+  const [resettingDraft, setResettingDraft] = useState(false);
   const directDraftSaveRef = useRef(false);
   const [dirty, setDirty] = useState(false);
   const [exitIntent, setExitIntent] = useState<ExitIntent | null>(null);
@@ -439,11 +442,18 @@ const FillRoute = () => {
     reauthResolverRef.current?.(allowed);
     reauthResolverRef.current = null;
   };
+  const forgetEditorCommand = (): void => {
+    // The next editor would run a command that is already counted when it opens.
+    setSaveRequest(0);
+    setEditorAction("save-draft");
+    directDraftSaveRef.current = false;
+  };
   const showSubmission = (submissionId: string): void => {
     // A Submission stays readable; only an explicit new round reopens editing.
     setNativeConfig(null);
     setNativeValues({});
     setEditorCommandReady(false);
+    forgetEditorCommand();
     setEditorConfigUrl(null);
     setSubmittedId(submissionId);
   };
@@ -454,6 +464,36 @@ const FillRoute = () => {
     setOperation(null);
     setOperationError(null);
     setSubmittedId(null);
+  };
+  const resetDraft = async (): Promise<void> => {
+    setResetConfirmation(false);
+    setResettingDraft(true);
+    setOperationError(null);
+    setSuccess(null);
+    try {
+      await apiPost(`/api/forms/${publicId}/start`, { resetDraft: true });
+      // Unmounting the old editor drops its edits; the start effect then opens
+      // the cleared Draft.
+      setDirty(false);
+      setOperation(null);
+      setWorkbookDownloadError(null);
+      setNativeConfig(null);
+      setNativeValues({});
+      setNativePictureFiles({});
+      setPictureInputKey((key) => key + 1);
+      setEditorCommandReady(false);
+      forgetEditorCommand();
+      setEditorConfigUrl(null);
+    } catch (caughtError) {
+      setOperationError(
+        formRequestError(
+          caughtError,
+          "สร้างแบบฟอร์มใหม่ไม่สำเร็จ ข้อมูลที่กรอกยังอยู่ กรุณาลองใหม่"
+        )
+      );
+    } finally {
+      setResettingDraft(false);
+    }
   };
   // oxlint-disable-next-line complexity -- Applies bridge updates, operation state, and save/export transitions.
   const handleBridgeMessage = async (message: EditorBridgeMessage) => {
@@ -820,7 +860,7 @@ const FillRoute = () => {
   const operationBusy =
     operation?.status === "pending" || operation?.status === "processing";
   const saveFlowBusy = isSaveFlowBusy(
-    operationBusy || nativeSaving,
+    operationBusy || nativeSaving || resettingDraft,
     exportAfterSave,
     saveBeforeExit
   );
@@ -1187,6 +1227,15 @@ const FillRoute = () => {
         open={draftSavedDialog}
         title="บันทึกฉบับร่างสำเร็จ"
       />
+      <ConfirmDialog
+        cancelLabel="ยกเลิก"
+        confirmLabel="สร้าง"
+        description="ท่านยังไม่ได้ส่งคำตอบ หากสร้างแบบฟอร์มใหม่ข้อมูลที่กรอกจะถูกลบ ต้องการสร้างแบบฟอร์มใหม่หรือไม่?"
+        onCancel={() => setResetConfirmation(false)}
+        onConfirm={resetDraft}
+        open={resetConfirmation}
+        title="ยืนยันการสร้างแบบฟอร์มใหม่"
+      />
 
       <header className="border-b border-[var(--line)] bg-[var(--paper)]">
         <div className="mx-auto flex max-w-[1240px] items-center justify-between px-5 py-4 lg:px-8">
@@ -1307,6 +1356,7 @@ const FillRoute = () => {
             operationBusy={
               operationBusy ||
               nativeSaving ||
+              resettingDraft ||
               Boolean(exportAfterSave) ||
               saveBeforeExit
             }
@@ -1335,6 +1385,7 @@ const FillRoute = () => {
             }}
             onExportDocx={() => saveAndExport("docx")}
             onExportPdf={() => saveAndExport("pdf")}
+            onReset={() => setResetConfirmation(true)}
             onSave={() => saveNativeResponse("save-draft")}
             onSubmit={requestSubmit}
           />
@@ -1411,6 +1462,16 @@ const FillRoute = () => {
                 {form.documentKind === "xlsx"
                   ? "ดาวน์โหลด PDF"
                   : "บันทึกและดาวน์โหลด PDF"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setResetConfirmation(true)}
+                disabled={editorActionDisabled || downloadingWorkbook}
+              >
+                {resettingDraft ? <Spinner /> : <FilePlus2 size={15} />}
+                สร้างแบบฟอร์มใหม่
               </Button>
             </div>
             <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--line-strong)] bg-[var(--muted)] shadow-inner">

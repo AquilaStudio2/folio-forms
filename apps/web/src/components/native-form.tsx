@@ -27,6 +27,7 @@ export interface NativeFormProps {
   onPictureChange: (tag: string, file: File | null) => void;
   onExportDocx: () => void;
   onExportPdf: () => void;
+  onReset: () => void;
   onSave: () => void;
   onSubmit: () => void;
 }
@@ -384,6 +385,7 @@ export const NativeForm = ({
   onPictureChange,
   onExportDocx,
   onExportPdf,
+  onReset,
   onSave,
   onSubmit,
 }: NativeFormProps) => {
@@ -447,6 +449,14 @@ export const NativeForm = ({
             variant="secondary"
           >
             ดาวน์โหลด PDF
+          </Button>
+          <Button
+            disabled={operationBusy}
+            onClick={onReset}
+            type="button"
+            variant="secondary"
+          >
+            สร้างแบบฟอร์มใหม่
           </Button>
         </div>
       </form>

@@ -294,6 +294,7 @@ type ResponseAuditAction =
   | "delete_submission"
   | "export_correction"
   | "export_response"
+  | "reset_draft"
   | "view_correction"
   | "view_response";
 type ResponseAuditTargetType = "correction" | "response" | "submission";
